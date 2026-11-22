@@ -98,7 +98,16 @@ Hales et al. The extended z-score is the normal quantile of this percentile, cap
 The modified z-scores (\code{mod_waz}, \code{mod_haz}, \code{mod_bmiz}) express the
 distance of a measurement from the median in units of half the distance between the median
 and the +2 SD value (for measurements above the median) or the -2 SD value (below the
-median). They are used in the CDC SAS program to flag biologically implausible values.
+median). They are frequently used flag 'biologically implausible values', but these extreme values
+should probably be thought of as outliers.  The CDC cutpoints for these extreme values among 
+2.0 to <20 year-olds are:
+
+\tabular{lccc}{
+  \bold{Description} \tab \bold{Modified z-score} \tab \bold{Low cutoff} \tab \bold{High cutoff} \cr
+  Weight-for-age \tab \code{mod_waz} \tab < -5 \tab > 8 \cr
+  Height-for-age \tab \code{mod_haz} \tab < -5 \tab > 4 \cr
+  BMI-for-age \tab \code{mod_bmiz} \tab < -4 \tab > 8 \cr
+}
 
 The class of the returned object matches the class of the input \code{data}:
 a \code{data.frame} input returns a \code{data.frame}, a \code{data.table}

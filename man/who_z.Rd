@@ -96,17 +96,21 @@ WHO Z-scores:
 
 \code{bmi} is also returned when it was computed from \code{wt} and \code{lenhei}.
 
-BIV flags, following the \pkg{anthro} package. Each 'f' (flag) is 1 if the z-score is
-outside the WHO plausibility range, 0 if inside, and NA if the z-score is NA:
-\itemize{
-  \item \code{fwaz}: 1 if \code{who_waz} < -6 or > 5
-  \item \code{flhaz}: 1 if \code{who_lhaz} < -6 or > 6
-  \item \code{fwflz}: 1 if \code{who_wflz} < -5 or > 5
-  \item \code{fbmiz}: 1 if \code{who_bmiz} < -5 or > 5
-  \item \code{fheadcz}: 1 if \code{who_headcz} < -5 or > 5
+The output also contains 'flag' [f] variables for each z-score.  The value of each variable is 
+1 if the z-score is outside the cutoff range, and 0 otherwise; values are NA if the z-score is NA. 
+These ranges follow the WHO \pkg{anthro} package.
+
+\tabular{lccc}{
+  \bold{flag} \tab \bold{Z-score} \tab \bold{Low cutoff} \tab \bold{High cutoff} \cr
+  \code{fwaz}    \tab \code{who_waz}    \tab < -6 \tab > 5 \cr
+  \code{flhaz}   \tab \code{who_lhaz}   \tab < -6 \tab > 6 \cr
+  \code{fwflz}   \tab \code{who_wflz}   \tab < -5 \tab > 5 \cr
+  \code{fbmiz}   \tab \code{who_bmiz}   \tab < -5 \tab > 5 \cr
+  \code{fheadcz} \tab \code{who_headcz} \tab < -5 \tab > 5 \cr
 }
-Note that there doesn't appear to be any publication that justifies these cutpoints.  While values
-outside these ranges are outliers, the measurement may be correct.  If these flags clutter your output, they
+
+It's probably best to think of flagged values as outliers rather than 'biologically implausible'.
+In addition, there doesn't appear to be any justification for these specific cutpoints.  If these flags clutter your output, they
 can be deleted with the following code:
 
 flags <- intersect(c("fwaz", "flhaz", "fwflz", "fbmiz", "fheadcz"), names(output))\cr

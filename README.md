@@ -61,7 +61,7 @@ library(data.table)
 # CDC charts, ages 24 to < 240 months. NHanes is an example dataset in
 # the package; its ages are completed months, so 0.5 is added (with a
 # warning) to place each child at the midpoint of the month.
-d <- copy(NHanes)
+d <- copy(NHanes) # a data.table
 out <- cdc_z(d, age = agemos, wt = wt, ht = ht, bmi = bmi)
 out[, .(seqn, sex, agemos, waz, haz, bmiz, bmip, bmip95)]
 
@@ -72,8 +72,8 @@ young <- who_z(d[agedays <= 1826], agedays = agedays, wt = wt,
                lenhei = lenhei, headc = headc)
 young[, .(seqn, agedays, who_waz, who_lhaz, who_bmiz, who_wflz, fwaz)]
 
-# Gradual WHO-to-CDC transition for 2- to 5-year-olds. After who_z() and
-# cdc_z() have both been run on the same data, the default column names
+# Gradual WHO-to-CDC transition for 2- to 5-year-olds. After running both who_z() and
+# cdc_z(), the default column names
 # line up and no arguments other than the data are needed.
 both <- cdc_z(young, age = agemos, wt = wt, ht = ht)
 gradual_z(both)[, .(agedays, who_waz, waz, grad_waz)]
