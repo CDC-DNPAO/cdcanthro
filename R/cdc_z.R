@@ -143,13 +143,19 @@ cdc_z <- function(data,
   # Zero and negative measurements become NA. set_nonpositive_na() (utils-anthro.R)
   set_nonpositive_na(work, c("wt", "ht"))
 
+  # note use of fcoalesce, which fillins in NAs using data from othe columns
   if (has_bmi) {
-    work[, bmi := num_col(data[[bmi_arg$var]])]
+    work[, bmi := as.double(data[[bmi_arg$var]])]
+    if (has_wt && has_ht)
+      work[, bmi := fcoalesce(bmi, (wt * 10000) / (ht * ht))]
   } else if (has_wt && has_ht) {
     work[, bmi := (wt * 10000) / (ht * ht)]
   }
 
   set_nonpositive_na(work, c("bmi"))
+
+  # check units - see utils file
+  check_units(work$age, "months", ht = if (has_ht) work$ht)
 
   # --- AGE ALIGNMENT ---
   # If no age has a fractional part, the ages are taken to be completed

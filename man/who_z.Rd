@@ -42,7 +42,9 @@ who_z(data,
         reference data are tabulated in 0.1 cm increments and other lengths are linearly
         interpolated.}
   \item{bmi}{Body mass index, kg/m^2. \emph{Optional.} If not supplied but both \code{wt}
-        and \code{lenhei} are, BMI is calculated as \code{wt / (lenhei/100)^2} and returned.}
+        and \code{lenhei} are, BMI is calculated as \code{wt / (lenhei/100)^2} and returned if
+        there was no BMI column. If all three of \code{wt}, \code{ht}, and \code{bmi} are omitted,
+        the function stops with an error.}
   \item{headc}{Head circumference in cm. \emph{Optional.}}
   \item{sex_code}{Numeric vector of length 2, \code{c(male_code, female_code)}, giving
        the codes used for sex if other than 1 for boys and 2 for girls. \emph{Optional.}}
@@ -96,8 +98,8 @@ WHO Z-scores:
 
 \code{bmi} is also returned when it was computed from \code{wt} and \code{lenhei}.
 
-The output also contains 'flag' [f] variables for each z-score.  The value of each variable is 
-1 if the z-score is outside the cutoff range, and 0 otherwise; values are NA if the z-score is NA. 
+The output also contains 'flag' [f] variables for each z-score.  The value of each variable is
+1 if the z-score is outside the cutoff range, and 0 otherwise; values are NA if the z-score is NA.
 These ranges follow the WHO \pkg{anthro} package.
 
 \tabular{lccc}{
@@ -110,7 +112,7 @@ These ranges follow the WHO \pkg{anthro} package.
 }
 
 It's probably best to think of flagged values as outliers rather than 'biologically implausible'.
-In addition, there doesn't appear to be any justification for these specific cutpoints.  If these flags clutter your output, they
+In addition, there appears to be no justification in the literature for these specific cutpoints.  If these flags clutter your output, they
 can be deleted with the following code:
 
 flags <- intersect(c("fwaz", "flhaz", "fwflz", "fbmiz", "fheadcz"), names(output))\cr

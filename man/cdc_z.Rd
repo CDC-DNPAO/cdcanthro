@@ -17,13 +17,13 @@ BMIz and BMI expressed as a percentage of the 50th and 95th percentiles. The ext
 metrics are used for BMIs at or above the 95th percentile.
 }
 \usage{
-cdc_z(data, age = agemos, wt = wt, ht = ht, bmi = bmi, 
+cdc_z(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
             sex_code = 1:2, all_vars = FALSE)
-cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi, 
+cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
             sex_code = 1:2, all_vars = FALSE)
 }
 \arguments{
-  \item{data}{a \code{data.frame}, \code{data.table}, or tibble (\code{tbl_df}) containing the input data. 
+  \item{data}{a \code{data.frame}, \code{data.table}, or tibble (\code{tbl_df}) containing the input data.
         The class of the returned object matches the class of \code{data}.}
   \item{age}{Age in months, specified as accurately as possible. \strong{Required.}
         Rows with ages < 24 or >= 240 months are kept, with \code{NA} for every metric.}
@@ -31,8 +31,9 @@ cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
         \code{mod_waz}) are not included in the output.}
   \item{ht}{Height in cm. \emph{Optional.} If omitted, the height metrics (\code{haz}, \code{hap},
         \code{mod_haz}) are not included in the output.}
-  \item{bmi}{BMI in \code{kg/m^2}. \emph{Optional.} If omitted but both \code{wt} and \code{ht} are supplied, 
-        BMI is computed as \code{wt / (ht / 100)^2}. If all three of \code{wt}, \code{ht}, and \code{bmi} are omitted, 
+  \item{bmi}{Body mass index, kg/m^2. \emph{Optional.} If not supplied but both \code{wt}
+        and \code{lenhei} are, BMI is calculated as \code{wt / (lenhei/100)^2} and returned if
+        there was no BMI column. If all three of \code{wt}, \code{ht}, and \code{bmi} are omitted,
         the function stops with an error.}
   \item{sex_code}{Numeric vector of length 2, \code{c(male_code, female_code)}, giving
        the codes used for sex if other than 1 for boys and 2 for girls. \emph{Optional.}}
@@ -49,17 +50,17 @@ is recommended, since a positional value can silently land in the wrong slot.
 The function expects the child's sex to be named \code{sex}; either upper- or
 lower-case is fine. You cannot have both \code{SEX} and \code{sex} in your data.
 Values can be coded as \code{1/2}, \code{boy(s)/girl(s)}, \code{b/g}, \code{male(s)/female(s)},
-or \code{m/f}, in upper- or lower-case.  
+or \code{m/f}, in upper- or lower-case.
 
-If sex is numeric and not coded as 1/2, specify this in the optional \code{sex_code} argument; 
-the code for boys is the first number.  For example, 0/1 coding would be specified as 
+If sex is numeric and not coded as 1/2, specify this in the optional \code{sex_code} argument;
+the code for boys is the first number.  For example, 0/1 coding would be specified as
 \code{sex_code} = 0:1 or \code{sex_code} = c(0,1).
 
 Weight is in kg, height is in cm, and BMI is in \code{kg/m^2}. Zero and negative
 measurements are treated as missing.
 
-At least one of \code{wt}, \code{ht}, or \code{bmi} must be present. Metrics that cannot be 
-calculated from the supplied variables are silently omitted from the output. If a supplied 
+At least one of \code{wt}, \code{ht}, or \code{bmi} must be present. Metrics that cannot be
+calculated from the supplied variables are silently omitted from the output. If a supplied
 column name doesn't exist in data (a likely typo), a warning is issued. If \code{data} already
 has a column with the name of an output variable (for example \code{bmiz}), that column is
 renamed with a \code{0} suffix (\code{bmiz0}) and a warning is issued.
@@ -99,7 +100,7 @@ The modified z-scores (\code{mod_waz}, \code{mod_haz}, \code{mod_bmiz}) express 
 distance of a measurement from the median in units of half the distance between the median
 and the +2 SD value (for measurements above the median) or the -2 SD value (below the
 median). They are frequently used flag 'biologically implausible values', but these extreme values
-should probably be thought of as outliers.  The CDC cutpoints for these extreme values among 
+should probably be thought of as outliers.  The CDC cutpoints for these extreme values among
 2.0 to <20 year-olds are:
 
 \tabular{lccc}{
@@ -108,6 +109,7 @@ should probably be thought of as outliers.  The CDC cutpoints for these extreme 
   Height-for-age \tab \code{mod_haz} \tab < -5 \tab > 4 \cr
   BMI-for-age \tab \code{mod_bmiz} \tab < -4 \tab > 8 \cr
 }
+These cutpoints are based, in part, on the results of Freedman et al. (2016)
 
 The class of the returned object matches the class of the input \code{data}:
 a \code{data.frame} input returns a \code{data.frame}, a \code{data.table}
@@ -175,6 +177,12 @@ Evaluation of alternative body mass index (BMI) metrics to monitor weight status
 children and adolescents with extremely high BMI using CDC BMI-for-age growth charts.
 \emph{Vital and Health Statistics Series 2} 2022;(197):1--42.
 \doi{10.15620/cdc:121711} \url{https://stacks.cdc.gov/view/cdc/121711}
+
+Freedman DS, Lawman HG, Pan L, Skinner AC, Allison DB, McGuire LC, Blanck HM (2016).
+The prevalence and validity of high, biologically implausible values of weight,
+height, and BMI among 8.8 million children.
+\emph{Obesity (Silver Spring)}, \bold{24}(5), 1132--1139.
+\doi{10.1002/oby.21446}
 
 Freedman DS, Woo JG, Ogden CL, Xu JH, Cole TJ.
 Distance and Percent Distance from Median BMI as Alternatives to BMI z-score.

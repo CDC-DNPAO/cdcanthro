@@ -137,6 +137,55 @@ normalize_sex <- function(sx, sex_code = 1:2) {
   out
 }
 
+# Warn about likely unit errors in age and length/height. Called by cdc_z()
+# (unit = "months") and who_z() (unit = "days"). Only warns; never changes
+# the data.
+#
+# Ages in days: "all ages <= 72" alone can't tell a 0-60 day newborn sample
+# from a 0-72 month sample entered in months, so it warns only when the
+# median length/height is also > 65 cm. In the WHO standard, +3 SD length at
+# 72 days is about 65 cm, so if the median is >65, the sample is unlikely
+# to be 0-72 days.
+# If nrows > 100 000, calculated median for 1e5 even spaced rows
+check_units <- function(age, unit = c("months", "days"), ht = NULL,
+                        n_check = 5e4L) {
+  unit <- match.arg(unit)
+
+  # Median of an evenly spaced subsample: fast, deterministic, no RNG side effects
+  med <- function(x) {
+    n <- length(x)
+    if (n > n_check) x <- x[seq.int(1L, n, length.out = n_check)]
+    stats::median(x, na.rm = TRUE)
+  }
+
+  med_ht <- if (is.null(ht)) NA_real_ else med(ht)
+
+  if (!is.na(med_ht) && med_ht < 3)
+    warning("Median length/height is ", format(med_ht, digits = 3),
+            ". Is height in meters?", call. = FALSE)
+
+  mx <- suppressWarnings(max(age, na.rm = TRUE))   # -Inf if all NA; one pass, no copy
+  if (!is.finite(mx)) return(invisible(NULL))
+
+  if (unit == "months") {
+    if (mx < 24) {
+      warning("All ages are < 24 months, so all CDC results are NA. ",
+              "Is age in years or days?", call. = FALSE)
+    } else {
+      med_age <- med(age)
+      if (!is.na(med_age) && med_age > 240)
+        warning("Median age is ", format(med_age, digits = 4),
+                " months. Is age in days?", call. = FALSE)
+    }
+  } else {
+    if (mx <= 72 && !is.na(med_ht) && med_ht > 65)
+      warning("All ages are <= 72 days, but median length/height is ",
+              format(med_ht, digits = 3), " cm. Is age in months? If so, ",
+              "use agedays = round(agemos * 30.4375).", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 # Put the caller's columns in a new data.table container to work in, and
 # record whether the input was a data.frame or a tibble so
 # restore_input_type() can convert the result back.
@@ -151,12 +200,19 @@ as_data_table_safe <- function(data) {
   input_was_df     <- inherits(data, "data.frame") &&
     !inherits(data, "data.table") && !input_was_tibble
 
+  # Keep a data.frame's row names unless they are the automatic 1:n.
+  # .row_names_info() is negative for automatic row names, positive for
+  # names the caller set (or kept from subsetting, e.g. df[c(3, 7), ]).
+  row_names <- if (input_was_df && .row_names_info(data) > 0L)
+    attr(data, "row.names") else NULL
+
   data <- data.table::setDT(as.list(data))
 
   list(
     data = data,
     input_was_df = input_was_df,
-    input_was_tibble = input_was_tibble
+    input_was_tibble = input_was_tibble,
+    row_names = row_names
   )
 }
 
@@ -215,8 +271,15 @@ is_num_or_all_na <- function(x) is.numeric(x) || (is.logical(x) && all(is.na(x))
 num_col <- function(x) if (is.numeric(x)) x else as.numeric(x)
 
 # Inverse of as_data_table_safe(): restore the caller's original type.
-restore_input_type <- function(data, input_was_df, input_was_tibble) {
-  if (input_was_df) return(setDF(data))
+# row_names is as_data_table_safe()'s $row_names; it is restored only for a
+# data.frame. Rows are never dropped or re-ordered, so they still line up.
+restore_input_type <- function(data, input_was_df, input_was_tibble,
+                               row_names = NULL) {
+  if (input_was_df) {
+    setDF(data)
+    if (!is.null(row_names)) attr(data, "row.names") <- row_names
+    return(data)
+  }
   if (input_was_tibble) {
     if (requireNamespace("tibble", quietly = TRUE)) {
       return(tibble::as_tibble(data))

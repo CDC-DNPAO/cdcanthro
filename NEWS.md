@@ -1,5 +1,6 @@
 # cdcanthro 0.6.1
 
+* cdc_z and who_z now warn about likely mistakes in age units (e.g., age in days for cdc_z)
 * Recreated the WHO LMS files to match the current WHO website. There are now 4 to 5 
   decimal places for each value, while the older version had > 12. The reference data on the WHO
   website was changed at some point.  A comparison of who_z() output with that of the anthro

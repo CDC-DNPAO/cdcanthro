@@ -183,10 +183,14 @@ who_z <- function(data,
    # Zero and negative measurements become NA. set_nonpositive_na() (utils-anthro.R)
    set_nonpositive_na(work, c("wt", "lenhei", "headc"))
 
+   # calculate bmi is bmi column is not supplied or caclulate it from
+   # wt and lenhei if missing as in NHANES (< 2Y)
    if (has_bmi) {
-     work[, bmi := num_col(data[[bmi_arg$var]])]
+     work[, bmi := as.double(data[[bmi_arg$var]])]
+     if (has_wt && has_lenhei)
+       work[, bmi := fcoalesce(bmi, (wt * 10000) / (lenhei * lenhei))]
    } else if (has_wt && has_lenhei) {
-      work[, bmi := (wt * 10000) / (lenhei * lenhei)]
+     work[, bmi := (wt * 10000) / (lenhei * lenhei)]
    }
 
    # length is used for weight-for-length, which applies only to ages <= 730 d;
@@ -196,6 +200,9 @@ who_z <- function(data,
    }
 
    set_nonpositive_na(work, c("bmi"))
+
+   # units check - see utils file
+   check_units(work$agedays, "days", ht = if (has_lenhei) work$lenhei)
 
    # ---- age-based indicators (waz, lhaz, bmiz, headcz) -----------------------
    # Only 'forage' rows can match on agedays; keep just the twelve L/M/S

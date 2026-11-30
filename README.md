@@ -128,15 +128,11 @@ extrapolates the SD2 vs SD3 distance to values beyond +/-3 SD, as
 does the WHO `anthro` package.
 
 **Validation.** `cdc_z()` is checked against output of the CDC SAS program
-on a fixture of children's measurements (`tests/testthat/fixtures/sas_cdc.csv`),
+on a sample of children's measurements (`tests/testthat/fixtures/sas_cdc.csv`),
 with agreement to 1e-6 for every metric the SAS program produces. 
-`who_z()` is similarly checked against output from the `anthro` package on CRAN; 
+`who_z()` is similarly checked against output from the `anthro` package on CRAN;
 `anthro` output is rounded to 2 decimal places.
 
-Both functions also have round-trip tests (a measurement constructed to sit at
-z returns z) and stored reference outputs for a fixed set of children, so
-an internal code change that alters any result is caught by the tests
-rather than passing unnoticed.
 
 ## References
 
