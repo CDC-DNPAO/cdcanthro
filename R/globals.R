@@ -14,7 +14,7 @@ utils::globalVariables(c(
 
     ## ---- shared by both functions -------------------------------------
     # data.table syntax
-    '.', 'i.wt',
+    '.',
     # row ordering, sex, agemos
     'sexn', 'sex', 'agemos', 'sex_n', 'sex_code', 'uages',
     # measurements

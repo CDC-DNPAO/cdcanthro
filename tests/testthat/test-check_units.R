@@ -31,7 +31,7 @@ expect_no_warn_with <- function(msgs, pattern) expect_false(any(grepl(pattern, m
 pat_years   <- "Is age in years"
 pat_days    <- "Is age in days"
 pat_months  <- "Is age in months"
-pat_metres  <- "not metres"
+pat_meters  <- "Is height in meters"
 
 
 # ---- check_units(): unit = "months" (cdc_z) ---------------------------------
@@ -89,11 +89,11 @@ test_that("check_units: days, normal 0-5 y ages give no warning", {
   expect_no_warning(check_units(c(10, 900, 1800), "days", ht = c(55, 88, 110)))
 })
 
-# ---- check_units(): metres, NA and edge inputs -------------------------------
+# ---- check_units(): meters, NA and edge inputs -------------------------------
 
-test_that("check_units: length/height in metres warns for either unit", {
-  expect_warning(check_units(c(10, 900), "days", ht = c(0.55, 0.88)), pat_metres)
-  expect_warning(check_units(c(60.5, 120.5), "months", ht = c(1.10, 1.38)), pat_metres)
+test_that("check_units: length/height in meters warns for either unit", {
+  expect_warning(check_units(c(10, 900), "days", ht = c(0.55, 0.88)), pat_meters)
+  expect_warning(check_units(c(60.5, 120.5), "months", ht = c(1.10, 1.38)), pat_meters)
 })
 
 test_that("check_units: all-NA or empty ages give no warning and no error", {
@@ -124,23 +124,23 @@ test_that("cdc_z warns when age looks like days", {
   expect_warns_with(msgs, pat_days)
 })
 
-test_that("cdc_z warns when height is in metres", {
+test_that("cdc_z warns when height is in meters", {
   d <- data.frame(sex = 1, agemos = c(60.5, 120.5), wt = c(18, 32), ht = c(1.10, 1.38))
   msgs <- warnings_from(cdc_z(d))
-  expect_warns_with(msgs, pat_metres)
+  expect_warns_with(msgs, pat_meters)
 })
 
 test_that("cdc_z gives no unit warning for plausible data", {
   d <- data.frame(sex = c(1, 2), agemos = c(60.3, 150.7),
                   wt = c(18, 40), ht = c(110, 150))
   msgs <- warnings_from(cdc_z(d))
-  expect_no_warn_with(msgs, paste(pat_years, pat_days, pat_metres, sep = "|"))
+  expect_no_warn_with(msgs, paste(pat_years, pat_days, pat_meters, sep = "|"))
 })
 
 test_that("cdc_z: height check is skipped when there is no ht column", {
   d <- data.frame(sex = 1, agemos = c(60.3, 150.7), wt = c(18, 40))
   msgs <- warnings_from(cdc_z(d))
-  expect_no_warn_with(msgs, pat_metres)
+  expect_no_warn_with(msgs, pat_meters)
 })
 
 
@@ -160,11 +160,11 @@ test_that("who_z gives no age warning for a newborn sample", {
   expect_no_warn_with(msgs, pat_months)
 })
 
-test_that("who_z warns when length/height is in metres", {
+test_that("who_z warns when length/height is in meters", {
   d <- data.frame(sex = 1, agedays = c(100, 900), wt = c(6, 12),
                   lenhei = c(0.62, 0.88))
   msgs <- warnings_from(who_z(d))
-  expect_warns_with(msgs, pat_metres)
+  expect_warns_with(msgs, pat_meters)
 })
 
 test_that("who_z: non-positive lengths are excluded before the check", {
@@ -172,13 +172,13 @@ test_that("who_z: non-positive lengths are excluded before the check", {
   d <- data.frame(sex = 1, agedays = c(10, 20, 30),
                   wt = c(3.5, 3.9, 4.3), lenhei = c(0, 51, 53))
   msgs <- warnings_from(who_z(d))
-  expect_no_warn_with(msgs, paste(pat_months, pat_metres, sep = "|"))
+  expect_no_warn_with(msgs, paste(pat_months, pat_meters, sep = "|"))
 })
 
 test_that("who_z gives no unit warning for plausible 0-5 y data", {
   d <- data.frame(sex = c(1, 2, 1), agedays = c(100, 900, 1700),
                   wt = c(6, 12, 18), lenhei = c(62, 86, 108))
   msgs <- warnings_from(who_z(d))
-  expect_no_warn_with(msgs, paste(pat_months, pat_metres, sep = "|"))
+  expect_no_warn_with(msgs, paste(pat_months, pat_meters, sep = "|"))
 })
 

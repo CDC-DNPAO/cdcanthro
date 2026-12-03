@@ -11,3 +11,5 @@
 
 /.quarto/
 **/*.quarto_ipynb
+src/*.o
+src/*.so

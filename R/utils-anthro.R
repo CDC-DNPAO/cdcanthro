@@ -18,6 +18,7 @@
 #   num_col()               measurement column -> numeric
 #   set_nonpositive_na()    zero and negative measurements -> NA
 #   ref_index_lookup()      row index into a reference table, and rc()
+#   ref_match_lookup()      each child's row in a reference table, and rc()
 #   restore_input_type()    convert the result back to the input's class
 
 # ---- column-name argument resolution ---------------------------------------
@@ -263,6 +264,74 @@ ref_index_lookup <- function(ref, work, on) {
     rc  = function(col) ref[[col]][idx]
   )
 }
+
+# ---- reference match lookup ------------------------------------------------------
+# Find each child's row in a reference table with match(), not a join.
+#
+# Arguments
+#   ref        reference table (cdc ref_data, WHO dref1 or dref2)
+#   key_col    name of the column in `ref` to match on: "age", "agedays", "len"
+#   sex_n      each child's sex: 1L = boys, 2L = girls, NA if unrecognized
+#   child_key  each child's value to look up (age or length), one per row of
+#              `work`
+#
+# How it works
+#   The table must have nk boys' rows (sexn 1) followed by nk girls' rows
+#   (sexn 2), with the same unique keys in the same order for both sexes.
+#   Boys are then rows 1..nk and girls rows (nk + 1)..(2 * nk), so the keys
+#   are taken by position from the boys' half, and a child's row is
+#     position of child_key among the keys (1..nk)  +  (sex - 1) * nk
+#   e.g. nk = 3, keys 24.5, 25.5, 26.5: a girl aged 25.5 is 2 + 3 = row 5.
+#
+#   match() hashes the keys once and makes one pass over the children, with
+#   no sort; a data.table join (merge) sorts all n rows of `work` first.
+#   With 5 million children this was 128 ms against 281 ms for the join.
+#
+# Checks on the reference table
+#   Before matching, the function stops with an internal error unless:
+#   - sexn is exactly nk 1s then nk 2s (this also requires an even number
+#     of rows, and sex codes of exactly 1 and 2, which the offset assumes);
+#   - the girls' keys are identical to the boys' keys, in the same order;
+#   - the keys have no NA and no duplicates.
+#   These run on the small reference table, so they cost almost nothing.
+#
+# Why the sexes can never be crossed
+#   The age is matched first. An age that isn't in the table -- too old, too
+#   young, or in the wrong units -- gives NA before sex is added, so it can't
+#   land in the other sex's rows.
+#
+# Missing values
+#   NA child_key or NA sex_n gives NA idx, so that child gets NA reference
+#   values and NA z-scores. match() would match NA to an NA key, so the
+#   keys themselves must not contain NA (checked above).
+#
+# Value
+#   idx  row of `ref` for each child (NA if no match)
+#   rc   rc(col) returns ref[[col]][idx]: one reference value per child,
+#        e.g. rc("wm") is each child's reference median weight. rc() is a
+#        closure: it keeps `ref` and `idx`, so callers pass only the column.
+ref_match_lookup <- function(ref, key_col, sex_n, child_key) {
+  k        <- ref[[key_col]]
+  nk       <- nrow(ref) %/% 2L                    # 5 %/% 2 = 2
+  ref_keys <- k[seq_len(nk)]                      # boys' keys
+
+  # Rows must be nk boys (sexn 1) then nk girls (sexn 2), with the same
+  # keys in the same order for both sexes, and no NA or duplicate keys.
+  # This runs on the small reference table, so it costs almost nothing.
+  if (!identical(as.integer(ref$sexn), rep(1:2, each = nk)) ||
+      !identical(ref_keys, k[nk + seq_len(nk)]) ||
+      anyNA(ref_keys) || anyDuplicated(ref_keys))
+    stop("Internal error: reference table is not sorted by sex with the ",
+         "same unique '", key_col, "' values for each sex.", call. = FALSE)
+
+  # Position among the keys (NA if absent), then shift girls by nk rows.
+  # NA in either part gives NA.
+  idx <- match(child_key, ref_keys) + (sex_n - 1L) * nk
+
+  list(idx = idx, rc = function(col) ref[[col]][idx])
+}
+
+
 
 # A measurement column is usable if it is numeric or entirely NA. An all-NA
 # column such as data.frame(ht = NA) is logical, not numeric, but just means

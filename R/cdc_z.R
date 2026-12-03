@@ -143,11 +143,10 @@ cdc_z <- function(data,
   # Zero and negative measurements become NA. set_nonpositive_na() (utils-anthro.R)
   set_nonpositive_na(work, c("wt", "ht"))
 
-  # note use of fcoalesce, which fillins in NAs using data from othe columns
   if (has_bmi) {
     work[, bmi := as.double(data[[bmi_arg$var]])]
     if (has_wt && has_ht)
-      work[, bmi := fcoalesce(bmi, (wt * 10000) / (ht * ht))]
+      work[is.na(bmi), bmi := (wt * 10000) / (ht * ht)]
   } else if (has_wt && has_ht) {
     work[, bmi := (wt * 10000) / (ht * ht)]
   }
@@ -235,16 +234,16 @@ cdc_z <- function(data,
       sigma    = fifelse(sexn == 1L,
               round(0.3728 + 0.5196 * (age / 12) - 0.0091 * (age / 12)^2, 8),
               round(0.8334 + 0.3712 * (age / 12) - 0.0011 * (age / 12)^2, 8))
-              # rounded to 8 decimals to match the sigma values in the
-              # CDC SAS program
+              # rounded to 8 decimals to match the CDC SAS program sigmas
     )]
   }
 
-  # Look up each child's row of ref_data by (sex, age), by index rather than
+  # Look up each child's row of ref_data by (sex, age), by matching rather than
   # a join. rc("wm") then returns the reference median weight for every row
   # of `work` (NA where there is no match, e.g. age outside 24 to < 240).
-  # ref_index_lookup() (utils-anthro.R), which also explains rc()
-  ref_idx <- ref_index_lookup(ref_data, work, on = c(sexn = "sex_n", "age"))
+  # see ref_index_match in utils-anthro.R for more info
+  # OLD ref_idx <- ref_index_lookup(ref_data, work, on = c(sexn = "sex_n", "age"))
+  ref_idx <- ref_match_lookup(ref_data, "age",     work$sex_n, work$age)
   rc      <- ref_idx$rc
 
   if (has_wt) {
@@ -256,7 +255,8 @@ cdc_z <- function(data,
     # The CDC SAS program switches to the log (L = 0) form when |L| < 0.01.
     # wl in cdc_ref_data is always <= -0.197, so that can never happen for
     # weight and the rule is applied to height only (below).
-    work[, wap := 100 * pnorm(waz)]
+    # work[, wap := 100 * pnorm(waz)]
+    work[, wap := 100 * fast_pnorm(waz)]
     work[, c("wl", "wm", "ws") := NULL]
   }
 
@@ -269,7 +269,8 @@ cdc_z <- function(data,
     # Log form when |L| < 0.01, as in the CDC SAS program. hl crosses zero
     # (range -0.39 to 2.24), so this applies at some ages.
     work[abs(hl) < 0.01, haz := log(ht / hm) / hs]
-    work[, hap := 100 * pnorm(haz)]
+    #fast_pnorm is in C++
+    work[, hap := 100 * fast_pnorm(haz)]
     work[, c("hl", "hm", "hs") := NULL]
   }
 
@@ -289,7 +290,8 @@ cdc_z <- function(data,
     )]
     # No log-form switch for BMI: bl in cdc_ref_data is always <= -0.95,
     # far from the 0.01 threshold used for weight and height.
-    work[, let(bmip = 100 * pnorm(bmiz))]
+    # work[, let(bmip = 100 * pnorm(bmiz))]
+    work[, bmip := 100 * fast_pnorm(bmiz)]
     work[, let(ebp = bmip, ebz = bmiz)]
 
     # --- all_vars EXTRAS ONLY ---
@@ -319,10 +321,10 @@ cdc_z <- function(data,
 
     # Extended BMI percentile and z-score for BMI >= 95th percentile
     # (Wei et al. 2020; Hales et al. 2022): above the 95th percentile the LMS
-    # z-scores compress into a narrow range, so BMI is instead modelled as
+    # z-scores compress into a narrow range, so BMI is instead modeled as
     # half-normal above p95 with scale sigma, and the percentile is
     # 90 + 10 * Phi((BMI - p95) / sigma).
-    work[bmip >= 95, ebp := 90 + 10 * pnorm((bmi - p95) / sigma)]
+    work[bmip >= 95, ebp := 90 + 10 * fast_pnorm((bmi - p95) / sigma)]
     # ebp can round to exactly 100, where qnorm(1) is Inf. qnorm() of the
     # largest double below 1 is 8.2095, so 8.21 is the ceiling of what ebz
     # could ever be and is used as the cap.
@@ -374,5 +376,5 @@ cdc_z <- function(data,
   out <- setDT(c(as.list(data), as.list(work)[v]))
 
   # Return the same class as the input. restore_input_type() (utils-anthro.R)
-  restore_input_type(out, type$input_was_df, type$input_was_tibble)
+  restore_input_type(out, type$input_was_df, type$input_was_tibble, type$row_names)
 }

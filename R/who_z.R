@@ -186,13 +186,15 @@ who_z <- function(data,
    # calculate bmi is bmi column is not supplied or caclulate it from
    # wt and lenhei if missing as in NHANES (< 2Y)
    if (has_bmi) {
+     # as.double(): an integer or all-NA (logical) bmi column would otherwise
+     # truncate the calculated BMIs below, or turn them into TRUE
      work[, bmi := as.double(data[[bmi_arg$var]])]
+     # Missing BMI: calculate from wt and lenhei where both are present
      if (has_wt && has_lenhei)
-       work[, bmi := fcoalesce(bmi, (wt * 10000) / (lenhei * lenhei))]
+       work[is.na(bmi), bmi := (wt * 10000) / (lenhei * lenhei)]
    } else if (has_wt && has_lenhei) {
      work[, bmi := (wt * 10000) / (lenhei * lenhei)]
    }
-
    # length is used for weight-for-length, which applies only to ages <= 730 d;
    # older children get NA here and so find no match in the WFL reference.
    if (has_lenhei) {
@@ -214,11 +216,11 @@ who_z <- function(data,
    dref1 <- cdcanthro::who_ref_data[denom=='forage' & agedays <= 1826,
                                     c('sexn', 'agedays', lmscols), with = FALSE]
 
-   # Look up each child's row of dref1 by (sex, agedays), by index rather
-   # than a join. rc("wei_m") then returns the reference median weight for
-   # every row of `work` (NA where there is no match, e.g. age over 1826
-   # days). ref_index_lookup() (utils-anthro.R), which also explains rc()
-   ref1 <- ref_index_lookup(dref1, work, on = c(sexn = "sex_n", "agedays"))
+   # Look up each child's row of dref1 by (sex, agedays), with match()
+   # rather than a join. rc("wei_m") then returns the reference median weight
+   # for every row of `work` (NA where there is no match, e.g. age over 1826
+   # days). ref_match_lookup() (utils-anthro.R), which also explains rc()
+   ref1 <- ref_match_lookup(dref1, "agedays", work$sex_n, work$agedays)
    rc   <- ref1$rc
 
    # Weight-based measures (waz, bmiz, and wflz below) use the WHO adjustment
@@ -239,8 +241,8 @@ who_z <- function(data,
 
    # ---- weight-for-length (with reference interpolation) ---------------------
    # who_ref_data tabulates weight-for-length on a 0.1 cm grid. Unlike the
-   # age lookup, lengths can fall between grid points, so this uses a join
-   # on a (possibly interpolated) table rather than ref_index_lookup().
+   # age lookup, lengths can fall between grid points, so off-grid lengths
+   # first get an interpolated table, built at the lengths in the data.
 
    if (has_wt && has_lenhei) {
       dref2 <- cdcanthro::who_ref_data[denom=='forlen' & len >= 45 & len <= 110,
@@ -267,14 +269,13 @@ who_z <- function(data,
       }, by = sexn]
       }
 
-      # Join `work` to dref2 on (sex, length). The j expression is evaluated
-      # once per row of `work`, in `work`'s order, so the result can be set
-      # by position. i.wt is the weight column of `work` (the i-table);
-      # dref2 has no wt column, so the prefix just makes the source explicit.
-      # dref2's key columns are 'sexn'/'len'; work's are 'sex_n'/'len_2'.
-      set(work, j = 'wflz',
-          value = dref2[work, on = c(sexn = 'sex_n', len = 'len_2'),
-                        calc_who_z(i.wt, wfl_l, wfl_m, wfl_s, correct = TRUE)])
+      # Look up each child's row of dref2 by (sex, length) with match(), as
+      # for age above. dref2 is sorted by sex with the same lengths for both
+      # sexes, whether it is the 0.1 cm grid or the interpolated table.
+      # len_2 is NA after 730 days, so those children get NA wflz.
+      ref2 <- ref_match_lookup(dref2, "len", work$sex_n, work$len_2)
+      work[, wflz := calc_who_z(wt, ref2$rc('wfl_l'), ref2$rc('wfl_m'),
+                                ref2$rc('wfl_s'), correct = TRUE)]
    }
 
    # ---- write the results onto `data` ----------------------------------------
@@ -328,5 +329,5 @@ who_z <- function(data,
    }
 
    # Return the same class as the input. restore_input_type() (utils-anthro.R)
-   restore_input_type(data, type$input_was_df, type$input_was_tibble)
+   restore_input_type(data, type$input_was_df, type$input_was_tibble, type$row_names)
 }
