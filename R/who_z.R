@@ -216,7 +216,7 @@ who_z <- function(data,
    dref1 <- cdcanthro::who_ref_data[denom=='forage' & agedays <= 1826,
                                     c('sexn', 'agedays', lmscols), with = FALSE]
 
-   # Look up each child's row of dref1 by (sex, agedays), with match()
+   # Look up each child's row of dref1 by (sex, agedays) with match()
    # rather than a join. rc("wei_m") then returns the reference median weight
    # for every row of `work` (NA where there is no match, e.g. age over 1826
    # days). ref_match_lookup() (utils-anthro.R), which also explains rc()
@@ -271,8 +271,9 @@ who_z <- function(data,
 
       # Look up each child's row of dref2 by (sex, length) with match(), as
       # for age above. dref2 is sorted by sex with the same lengths for both
-      # sexes, whether it is the 0.1 cm grid or the interpolated table.
-      # len_2 is NA after 730 days, so those children get NA wflz.
+      # sexes, whether it is the 0.1 cm grid or the interpolated table, as
+      # ref_match_lookup() requires. len_2 is NA after 730 days, so those
+      # children get NA wflz; lengths outside 45-110 cm also get NA.
       ref2 <- ref_match_lookup(dref2, "len", work$sex_n, work$len_2)
       work[, wflz := calc_who_z(wt, ref2$rc('wfl_l'), ref2$rc('wfl_m'),
                                 ref2$rc('wfl_s'), correct = TRUE)]

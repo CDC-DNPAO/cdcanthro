@@ -41,10 +41,14 @@ who_z(data,
         therefore gives different z-scores on the two days. For weight-for-length, the
         reference data are tabulated in 0.1 cm increments and other lengths are linearly
         interpolated.}
-  \item{bmi}{Body mass index, kg/m^2. \emph{Optional.} If not supplied but both \code{wt}
-        and \code{lenhei} are, BMI is calculated as \code{wt / (lenhei/100)^2} and returned if
-        there was no BMI column. If all three of \code{wt}, \code{ht}, and \code{bmi} are omitted,
-        the function stops with an error.}
+  \item{bmi}{BMI in \code{kg/m^2}. \emph{Optional.} If \code{bmi} is omitted but both
+        \code{wt} and \code{lenhei} are supplied, BMI is calculated as
+        \code{wt / (lenhei/100)^2} and returned as a new \code{bmi} column. If a \code{bmi}
+        column is supplied, its values are used as given, and any missing values are
+        calculated from \code{wt} and \code{lenhei} where both are present; these calculated
+        values are used for \code{who_bmiz}, but the input \code{bmi} column is returned
+        unchanged. If none of \code{wt}, \code{lenhei}, \code{bmi}, or \code{headc} is
+        supplied, the function stops with an error.}
   \item{headc}{Head circumference in cm. \emph{Optional.}}
   \item{sex_code}{Numeric vector of length 2, \code{c(male_code, female_code)}, giving
        the codes used for sex if other than 1 for boys and 2 for girls. \emph{Optional.}}
@@ -112,11 +116,12 @@ These ranges follow the WHO \pkg{anthro} package.
 }
 
 It's probably best to think of flagged values as outliers rather than 'biologically implausible'.
-In addition, there appears to be no justification in the literature for these specific cutpoints.  If these flags clutter your output, they
-can be deleted with the following code:
-
-flags <- intersect(c("fwaz", "flhaz", "fwflz", "fbmiz", "fheadcz"), names(output))\cr
+In addition, there appears to be no justification in the literature for these specific
+cutpoints. If these flags clutter your output, they can be deleted with the following code:
+\preformatted{
+flags <- intersect(c("fwaz", "flhaz", "fwflz", "fbmiz", "fheadcz"), names(output))
 for (f in flags) output[[f]] <- NULL
+}
 }
 \references{
 World Health Organization, Department of Nutrition for Health and Development.

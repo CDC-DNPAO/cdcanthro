@@ -233,6 +233,7 @@ set_nonpositive_na <- function(data, cols) {
   invisible(data)
 }
 
+# ref_index_lookup:
 # Look up each row of `work` in a reference table by index, not by a join.
 #
 # idx[i] is the row of `ref` whose keys (sex, age) match work[i], or NA when
@@ -310,27 +311,39 @@ ref_index_lookup <- function(ref, work, on) {
 #   rc   rc(col) returns ref[[col]][idx]: one reference value per child,
 #        e.g. rc("wm") is each child's reference median weight. rc() is a
 #        closure: it keeps `ref` and `idx`, so callers pass only the column.
+
 ref_match_lookup <- function(ref, key_col, sex_n, child_key) {
-  k        <- ref[[key_col]]
-  nk       <- nrow(ref) %/% 2L                    # 5 %/% 2 = 2
-  ref_keys <- k[seq_len(nk)]                      # boys' keys
 
-  # Rows must be nk boys (sexn 1) then nk girls (sexn 2), with the same
-  # keys in the same order for both sexes, and no NA or duplicate keys.
-  # This runs on the small reference table, so it costs almost nothing.
-  if (!identical(as.integer(ref$sexn), rep(1:2, each = nk)) ||
-      !identical(ref_keys, k[nk + seq_len(nk)]) ||
-      anyNA(ref_keys) || anyDuplicated(ref_keys))
-    stop("Internal error: reference table is not sorted by sex with the ",
-         "same unique '", key_col, "' values for each sex.", call. = FALSE)
+  # ---- the reference keys ---------------------------------------------------
+  # The table holds n_keys rows for boys followed by n_keys rows for girls,
+  # with the same keys (ages or lengths) in the same order for both sexes:
+  #   rows 1 .. n_keys            boys
+  #   rows n_keys+1 .. 2*n_keys   girls
+  keys      <- ref[[key_col]]
+  n_keys    <- nrow(ref) %/% 2L         # integer division keeps idx integer
+  boy_keys  <- keys[seq_len(n_keys)]
+  girl_keys <- keys[n_keys + seq_len(n_keys)]
 
-  # Position among the keys (NA if absent), then shift girls by nk rows.
-  # NA in either part gives NA.
-  idx <- match(child_key, ref_keys) + (sex_n - 1L) * nk
+  # ---- check that layout (cheap: runs on the small reference table) ---------
+  fail <- function(why)
+    stop("Internal error in reference table '", key_col, "': ", why, call. = FALSE)
+  if (!identical(as.integer(ref$sexn), rep(1:2, each = n_keys)))
+    fail("rows must be all boys (sexn 1) then all girls (sexn 2), in equal numbers.")
+  if (!identical(boy_keys, girl_keys))
+    fail("boys and girls must have the same keys in the same order.")
+  if (anyNA(boy_keys))
+    fail("keys must not be NA.")
+  if (anyDuplicated(boy_keys))
+    fail("keys must be unique within each sex.")
 
+  # ---- find each child's row ------------------------------------------------
+  key_pos   <- match(child_key, boy_keys)      # 1 .. n_keys, NA if not found
+  sex_shift <- (sex_n - 1L) * n_keys           # 0 for boys, n_keys for girls
+  idx       <- key_pos + sex_shift             # NA if key or sex is NA
+
+  # rc("wm") returns each child's reference value from column "wm"
   list(idx = idx, rc = function(col) ref[[col]][idx])
 }
-
 
 
 # A measurement column is usable if it is numeric or entirely NA. An all-NA

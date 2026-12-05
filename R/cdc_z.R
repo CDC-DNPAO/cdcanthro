@@ -242,14 +242,14 @@ cdc_z <- function(data,
   # a join. rc("wm") then returns the reference median weight for every row
   # of `work` (NA where there is no match, e.g. age outside 24 to < 240).
   # see ref_index_match in utils-anthro.R for more info
-  # OLD ref_idx <- ref_index_lookup(ref_data, work, on = c(sexn = "sex_n", "age"))
+  # ref_idx <- ref_index_lookup(ref_data, work, on = c(sexn = "sex_n", "age"))
   ref_idx <- ref_match_lookup(ref_data, "age",     work$sex_n, work$age)
   rc      <- ref_idx$rc
 
   if (has_wt) {
     # L, M and S are stored on `work` because each is used more than once
     # below; dropped at the end of the block.
-    work[, let(wl = rc("wl"), wm = rc("wm"), ws = rc("ws"))]
+    work[, let(wl = rc("wl"), wm = rc("wm"))]
     work[, waz     := ((wt / wm)^wl - 1) * rc("inv_wl_ws")]
     work[, mod_waz := (wt - wm) / (0.5 * fifelse(wt < wm, rc("wt_sdm2"), rc("wt_sdp2")))]
     # The CDC SAS program switches to the log (L = 0) form when |L| < 0.01.
@@ -257,7 +257,7 @@ cdc_z <- function(data,
     # weight and the rule is applied to height only (below).
     # work[, wap := 100 * pnorm(waz)]
     work[, wap := 100 * fast_pnorm(waz)]
-    work[, c("wl", "wm", "ws") := NULL]
+    work[, c("wl", "wm") := NULL]
   }
 
   if (has_ht) {

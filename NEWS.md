@@ -1,10 +1,22 @@
-# cdcanthro 0.6.1
+# cdcanthro 0.7.0 (2026-12-05)
 
+* The package now has compiled code. Installing from source requires a C++ compiler; 
+  CRAN binaries are unaffected. Percentiles from cdc_z() differ from those based on
+  stats::pnorm() by at most 2.2e-16 (absolute); z-scores are unchanged. The function, fast_pnorm(), 
+  uses OpenMP multithreading when available with the thread count following 
+  data.table::getDTthreads().
+* Missing BMI values are now calculated from weight and height (cdc_z) or
+  weight and length/height (who_z) when a bmi column is supplied but has NAs
+  (e.g., NHANES, where BMI is missing for children under 2 years). Supplied BMI values are
+  used as given, and the input bmi column is returned unchanged.
+* Faster: the weight-for-length lookup in who_z() now uses the same
+  index-based method as the age lookups. 
 * cdc_z and who_z now warn about likely mistakes in age units (e.g., age in days for cdc_z)
 * Recreated the WHO LMS files to match the current WHO website. There are now 4 to 5 
   decimal places for each value, while the older version had > 12. The reference data on the WHO
-  website was changed at some point.  A comparison of who_z() output with that of the anthro
-  package is included in testthat.
+  website was changed at some point. The largest change in any L, M, or S value is 3.8e-6,
+  so z-score differences from 0.6.0 are negligible. A comparison of who_z() output with
+  that of the anthro package is included in testthat.
 * Formatting and editing changes, including suggested outlier cutpoints for the CDC modified
   z-scores
 

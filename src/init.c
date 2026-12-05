@@ -3,10 +3,10 @@
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
 
-extern SEXP C_fast_pnorm(SEXP x);
+extern SEXP C_fast_pnorm(SEXP x, SEXP nthreads);
 
 static const R_CallMethodDef CallEntries[] = {
-  {"C_fast_pnorm", (DL_FUNC) &C_fast_pnorm, 1},
+  {"C_fast_pnorm", (DL_FUNC) &C_fast_pnorm, 2},
   {NULL, NULL, 0}
 };
 

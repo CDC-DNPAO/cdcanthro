@@ -45,6 +45,50 @@ Development version from GitHub:
 # install.packages("remotes")
 remotes::install_github("CDC-DNPAO/cdcanthro")
 ```
+Mac users: the CRAN binary for macOS runs single-threaded. See
+[Multithreading on macOS](#multithreading-on-macos) to enable multithreading
+by installing from source.
+
+## Multithreading on macOS
+
+`cdc_z()` computes percentiles with compiled code that uses OpenMP when it is
+available. Apple's compilers do not support OpenMP, so the CRAN binary for
+macOS runs single-threaded. Results are identical either way; only speed
+differs. With a 27-million-row dataset on an M6 Mac mini, multithreading runs
+about 0.5 seconds faster.
+
+To get multithreading on a Mac, install cdcanthro from source with OpenMP
+enabled. First install the Xcode command-line tools:
+
+```sh
+xcode-select --install
+```
+
+Then set up OpenMP with **one** of the two options below.
+
+**Option 1: CRAN's OpenMP runtime.** Install the runtime that matches your
+Xcode version, following <https://mac.r-project.org/openmp/> (download it
+with `curl` in Terminal, not with a browser). 
+
+**Option 2: Homebrew.** Run `brew install libomp`; Homebrew does not support Intel Macs.
+
+Both options require creating a Makevars file.  An AI coding assistant, such as Claude, 
+can greatly help with getting openMP set up on a Mac.
+
+With either option, install cdcanthro from source:
+
+```r
+install.packages("cdcanthro", type = "source")
+# or the development version:
+remotes::install_github("CDC-DNPAO/cdcanthro")
+```
+
+The number of threads follows `data.table::getDTthreads()` and can be changed
+with `data.table::setDTthreads()`. The `~/.R/Makevars` lines affect every
+package you build from source, so check them after upgrading R, macOS, or
+Xcode. Reinstalling cdcanthro from the CRAN binary returns it to
+single-threaded.
+
 
 ## Usage
 
