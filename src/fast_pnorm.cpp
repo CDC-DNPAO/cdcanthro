@@ -12,9 +12,6 @@
 // only on its own input, so results are identical for any number of threads.
 // No R API calls are made inside the parallel loop.
 
-#ifdef _OPENMP
-#include <omp.h>        // now before the R headers
-#endif
 #include <cmath>
 #define R_NO_REMAP      // turns off R's short macros like `match`
 #include <R.h>

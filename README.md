@@ -171,47 +171,76 @@ with agreement to 1e-6 for every metric the SAS program produces.
 citation("cdcanthro")
 ```
 
-## Multithreading on macOS
+## Multithreading
 
-`cdc_z()` computes percentiles with compiled code that uses OpenMP when it is
-available. Apple's compilers do not support OpenMP, so the CRAN binary for
-macOS runs single-threaded. Results are identical either way; only speed
-differs. With a 27-million-row dataset on an M6 Mac mini, multithreading runs
-about 0.5 seconds faster.
+Starting with version 0.7.0, `cdc_z()` computes percentiles with a small
+compiled routine that runs in parallel with OpenMP when the package was built
+with OpenMP support. Results are identical for any number of threads; only
+speed differs.
 
-To get multithreading on a Mac, install cdcanthro from source with OpenMP
-enabled. First install the Xcode command-line tools:
+- **Windows and Linux:** OpenMP is enabled automatically. No action is needed.
+- **macOS:** the CRAN binary is built without OpenMP and runs single-threaded.
+  To enable multithreading, install from source as described below.
 
-```sh
-xcode-select --install
-```
-
-Then set up OpenMP with **one** of the two options below.
-
-**Option 1: CRAN's OpenMP runtime.** Install the runtime that matches your
-Xcode version, following <https://mac.r-project.org/openmp/> (download it
-with `curl` in Terminal, not with a browser). 
-
-**Option 2: Homebrew.** Run `brew install libomp`; Homebrew no longer officially supports
-Intel Macs. Use only Homebrew's header; link to the OpenMP runtime that comes with R
-(`-lomp`), since two OpenMP runtimes in one R session can clash.
-
-Both options require creating a Makevars file.  An AI coding assistant, such as Claude, 
-can greatly help with getting OpenMP set up on a Mac.
-
-With either option, install cdcanthro from source:
-
-```r
-install.packages("cdcanthro", type = "source")
-# or the development version:
-remotes::install_github("CDC-DNPAO/cdcanthro")
-```
+With a 27-million-row dataset on an M6 Mac mini, multithreading saves about
+0.5 seconds.
 
 The number of threads follows `data.table::getDTthreads()` and can be changed
-with `data.table::setDTthreads()`. A `~/.R/Makevars` file affects every
-package you build from source, so check them after upgrading R, macOS, or
-Xcode. Reinstalling cdcanthro from the CRAN binary returns it to
-single-threaded.
+with `data.table::setDTthreads()`.
+
+### Enabling OpenMP on macOS
+
+R for macOS from CRAN (version 4.3.0 or later) already includes the OpenMP
+runtime library, `libomp.dylib`, so nothing else needs to be downloaded.
+
+1. Install Apple's command-line tools, if they are not already installed:
+
+   ```sh
+   xcode-select --install
+   ```
+
+2. Add these two lines to `~/.R/Makevars`, creating the file if it does not
+   exist:
+
+   ```make
+   CPPFLAGS += -Xclang -fopenmp
+   LDFLAGS  += -L/Library/Frameworks/R.framework/Resources/lib -lomp
+   ```
+
+   The first line turns on OpenMP in Apple's compiler. The second links to the
+   copy of `libomp.dylib` inside R; this path follows R upgrades. To add the
+   lines from Terminal:
+
+   ```sh
+   mkdir -p ~/.R
+   cat >> ~/.R/Makevars <<'EOF'
+   CPPFLAGS += -Xclang -fopenmp
+   LDFLAGS  += -L/Library/Frameworks/R.framework/Resources/lib -lomp
+   EOF
+   ```
+
+3. Install cdcanthro from source:
+
+   ```r
+   install.packages("cdcanthro", type = "source")
+   ```
+
+To confirm that the installed copy is multithreaded, run this in Terminal. It
+should print `___kmpc_fork_call`:
+
+```sh
+nm -u "$(Rscript -e 'cat(system.file("libs", "cdcanthro.so", package = "cdcanthro"))')" | grep kmpc_fork_call
+```
+
+Notes:
+
+- `~/.R/Makevars` applies to every package you build from source. Some other
+  packages that use OpenMP also need the header file `omp.h`, which these
+  settings do not provide, so they may fail to install from source. CRAN
+  binaries are not affected. To undo the change, delete the two lines.
+- Installing the CRAN binary again, for example through `update.packages()`,
+  makes cdcanthro single-threaded again. Reinstall it from source afterward.
+- If an install fails after you upgrade R or Xcode, check these settings first.
 
 ## Bug reports
 
