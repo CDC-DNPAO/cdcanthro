@@ -195,7 +195,8 @@ file, `omp.h`. The steps below get the header from
 [Homebrew](https://brew.sh)'s `libomp` and link to the OpenMP runtime library,
 `libomp.dylib`, that is already included in R for macOS from CRAN (version
 4.3.0 or later). These directions are for Macs with Apple Silicon (M-series)
-processors. The following works on my M6 Mac mini:
+processors. 
+
 
 1. Install Apple's command-line tools, if they are not already installed:
 
