@@ -247,9 +247,9 @@ Notes:
 
 - An AI agent, such as Claude, can help with setting up OpenMP on a Mac.
 - `~/.R/Makevars` applies to every package you build from source. With these
-  settings, other packages that use OpenMP, such as data.table or fst, can
-  also build with OpenMP when installed from source. CRAN binaries are not
-  affected. To undo the change, delete the two lines.
+  settings, other packages that use OpenMP can also build with OpenMP when
+  installed from source. CRAN binaries are not affected. To undo the change,
+  delete the two lines.
 - Installing the CRAN binary again, for example through `update.packages()`,
   makes cdcanthro single-threaded again. Reinstall it from source afterward.
 - `brew upgrade` also updates `libomp`. If a source install fails after you
