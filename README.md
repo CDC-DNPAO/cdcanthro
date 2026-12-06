@@ -46,7 +46,7 @@ Development version from GitHub:
 remotes::install_github("CDC-DNPAO/cdcanthro")
 ```
 Mac users: the CRAN binary for macOS runs single-threaded. See
-[Multithreading on macOS](#multithreading-on-macos) to enable multithreading
+[Multithreading](#multithreading) to enable multithreading
 by installing from source.
 
 ## Usage
