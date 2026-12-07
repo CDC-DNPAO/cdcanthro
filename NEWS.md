@@ -11,9 +11,9 @@
   threads follows data.table::getDTthreads() and can be changed with
   data.table::setDTthreads(); results are identical for any number of threads.
 * Missing BMI values are now calculated from weight and height (cdc_z) or
-  weight and length/height (who_z) when a bmi column is supplied but has NAs
+  weight and length/height (who_z) when a BMI column is supplied but has NAs
   (e.g., NHANES, where BMI is missing for children under 2 years). Supplied
-  BMI values are used as given, and the input bmi column is returned unchanged.
+  BMI values are used as given, and the input BMI column is returned unchanged.
 * Faster: the weight-for-length lookup in who_z() now uses the same
   index-based method as the age lookups.
 * cdc_z() and who_z() now warn about likely mistakes in age units (e.g., age

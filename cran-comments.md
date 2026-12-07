@@ -31,7 +31,8 @@ This is an update from 0.6.0 to 0.7.0.
 * macOS builder (devtools::check_mac_release())
 
 ## R CMD check results
-0 errors | 0 warnings | 0 notes
+0 errors | 0 warnings | 1 notes
+(win-builder notes that there is a configuration script)
 
 ## Reverse dependencies
 None
