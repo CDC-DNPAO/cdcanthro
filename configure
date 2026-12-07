@@ -1,0 +1,145 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# configure -- decides whether cdcanthro's C++ code can use OpenMP.
+#
+# R runs this script automatically (on macOS and Linux, not Windows) before
+# it compiles anything in src/. It does three things:
+#   1. Writes a tiny C++ test program that only gives the right answer if
+#      OpenMP is really working.
+#   2. Tries to compile, load and run that program with a few candidate sets
+#      of compiler/linker flags, stopping at the first set that works.
+#   3. Copies src/Makevars.in to src/Makevars, filling in the winning flags
+#      (or no flags, in which case cdcanthro is built single-threaded).
+#
+# On CRAN's Mac build machine, candidate 2 (-Xclang -fopenmp with R's own
+# libomp.dylib) is the one that should succeed, which is what makes the
+# CRAN macOS binary multithreaded.
+#
+# Windows does not run this script; it uses src/Makevars.win instead.
+# ---------------------------------------------------------------------------
+
+# R sets R_HOME before running configure. Fall back to asking R if it is
+# missing (for example, if someone runs ./configure by hand).
+: "${R_HOME:=`R RHOME`}"
+if test -z "${R_HOME}"; then
+  echo "*** Could not determine R_HOME"
+  exit 1
+fi
+
+# The test is run inside its own temporary folder so nothing is left behind
+# in the package. $$ is this script's process number, which keeps the name
+# unique.
+TESTDIR="omp-test-$$"
+mkdir "${TESTDIR}"
+
+# ---------------------------------------------------------------------------
+# Step 1: the test program.
+#
+# test_openmp() adds 1 + 2 using a parallel loop on 2 threads and stores the
+# sum in *result.
+#   - The loop is inside #ifdef _OPENMP. The compiler defines _OPENMP only
+#     when OpenMP is turned on, so WITHOUT OpenMP the loop is skipped and the
+#     answer is 0. That way a build without OpenMP can never pass the test.
+#   - There is deliberately no #include <omp.h>: like fast_pnorm.cpp, the
+#     test needs only the compiler flag and the runtime library, not the
+#     header. (A missing omp.h therefore cannot make the test fail.)
+#   - schedule(dynamic) and reduction(+:sum) make the program call several
+#     OpenMP runtime functions, so a mismatched or missing runtime shows up
+#     as a failure to load or run.
+#   - extern "C" keeps the function name plain so R's .C() can find it.
+# ---------------------------------------------------------------------------
+cat > "${TESTDIR}/test-omp.cpp" <<'EOF'
+extern "C" void test_openmp(int *result) {
+  int sum = 0;
+#ifdef _OPENMP
+  #pragma omp parallel for reduction(+:sum) num_threads(2) schedule(dynamic)
+  for (int i = 1; i <= 2; ++i) sum += i;
+#endif
+  *result = sum;
+}
+EOF
+
+# ---------------------------------------------------------------------------
+# Step 2: try_openmp FLAGS LIBS
+#
+# Compiles the test program with compiler flags FLAGS and linker flags LIBS,
+# then starts R, loads the compiled library and checks that the answer is 3.
+# Returns success (0) only if all of that works. Everything the compiler
+# prints goes into config.log, which helps if something goes wrong.
+# ---------------------------------------------------------------------------
+try_openmp () {
+  printf "%s" "* checking whether OpenMP works with CXXFLAGS='$1' LIBS='$2' ... "
+
+  # Compile. R CMD SHLIB uses the same compiler and settings that will later
+  # build cdcanthro itself (including anything in the user's ~/.R/Makevars).
+  # PKG_CXXFLAGS and PKG_LIBS add our candidate flags on top.
+  # The ( cd ... ) runs in a subshell, so the current folder is unchanged
+  # afterwards.
+  if ! ( cd "${TESTDIR}" && \
+         rm -f test-omp.o test-omp.so && \
+         PKG_CXXFLAGS="$1" PKG_LIBS="$2" \
+           "${R_HOME}/bin/R" CMD SHLIB test-omp.cpp ) >> config.log 2>&1; then
+    echo "no (did not compile)"
+    return 1
+  fi
+
+  # Load and run. This catches the case where the code compiles but the
+  # OpenMP runtime is missing or incompatible.
+  if ! ( cd "${TESTDIR}" && "${R_HOME}/bin/Rscript" -e '
+      dll <- paste0("test-omp", .Platform$dynlib.ext)
+      dyn.load(dll)
+      ans <- .C("test_openmp", result = integer(1))$result
+      stopifnot(identical(ans, 3L))' ) >> config.log 2>&1; then
+    echo "no (compiled, but OpenMP did not run)"
+    return 1
+  fi
+
+  echo "yes"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# Try the candidates in order; the first one that works wins.
+# ---------------------------------------------------------------------------
+OPENMP_CXXFLAGS=""
+OPENMP_LIBS=""
+
+# Candidate 1: R's own OpenMP settings. These are '-fopenmp' on Linux (and
+# with GCC generally) and empty on macOS. The single quotes keep
+# $(SHLIB_OPENMP_CXXFLAGS) as literal text: make expands it later, using
+# R's value, both in the test and in the real build.
+if try_openmp '$(SHLIB_OPENMP_CXXFLAGS)' '$(SHLIB_OPENMP_CXXFLAGS)'; then
+  OPENMP_CXXFLAGS='$(SHLIB_OPENMP_CXXFLAGS)'
+  OPENMP_LIBS='$(SHLIB_OPENMP_CXXFLAGS)'
+
+# Candidate 2 (macOS only): Apple's compiler with OpenMP switched on by hand,
+# linked against the libomp.dylib that ships inside CRAN's R for macOS
+# (R 4.3.0 and later). R already passes -L<R's lib folder> when linking, so
+# plain -lomp finds R's copy. This is the case for CRAN's Mac build machine
+# and for Macs that follow the README.
+elif test "`uname`" = "Darwin" && try_openmp '-Xclang -fopenmp' '-lomp'; then
+  OPENMP_CXXFLAGS='-Xclang -fopenmp'
+  OPENMP_LIBS='-lomp'
+
+# Nothing worked: build without OpenMP. Results are identical, only slower.
+else
+  echo "*** OpenMP is not available; cdcanthro will be built single-threaded."
+  echo "*** Results are the same; only fast_pnorm() is slower."
+fi
+
+# Clean up the test folder.
+rm -rf "${TESTDIR}"
+
+# ---------------------------------------------------------------------------
+# Step 3: write src/Makevars from the template src/Makevars.in, replacing
+# the placeholders @OPENMP_CXXFLAGS@ and @OPENMP_LIBS@ with the flags chosen
+# above. The | characters are sed's separators (the flags never contain |).
+# ---------------------------------------------------------------------------
+sed -e "s|@OPENMP_CXXFLAGS@|${OPENMP_CXXFLAGS}|" \
+    -e "s|@OPENMP_LIBS@|${OPENMP_LIBS}|" \
+    src/Makevars.in > src/Makevars
+
+echo "* src/Makevars:"
+cat src/Makevars
+
+exit 0

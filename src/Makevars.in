@@ -1,0 +1,5 @@
+# Template for src/Makevars. The configure script fills in the two
+# placeholders with the OpenMP flags it found to work (or leaves them empty).
+# Edit this file, not src/Makevars, which is regenerated on every install.
+PKG_CXXFLAGS = @OPENMP_CXXFLAGS@
+PKG_LIBS = @OPENMP_LIBS@

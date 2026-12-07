@@ -45,9 +45,8 @@ Development version from GitHub:
 # install.packages("remotes")
 remotes::install_github("CDC-DNPAO/cdcanthro")
 ```
-Mac users: the CRAN binary for macOS runs single-threaded. See
-[Multithreading](#multithreading) to enable multithreading
-by installing from source.
+Multithreading works on Windows, Linux and macOS without any setup; see
+[Multithreading](#multithreading) for details.
 
 ## Usage
 
@@ -174,87 +173,37 @@ citation("cdcanthro")
 ## Multithreading
 
 Starting with version 0.7.0, `cdc_z()` computes percentiles with a small
-compiled routine that runs in parallel with OpenMP when the package was built
-with OpenMP support. Results are identical for any number of threads; only
-speed differs.
-
-- **Windows and Linux:** OpenMP is enabled automatically. No action is needed.
-- **macOS:** the CRAN binary is built without OpenMP and runs single-threaded.
-  To enable multithreading, install from source as described below.
-
-With a 27-million-row dataset on an M6 Mac mini, multithreading saves about
-0.5 seconds.
+compiled routine that runs in parallel with OpenMP. Results are identical for
+any number of threads; only speed differs. With a 27-million-row dataset on an
+M6 Mac mini, multithreading saves about 0.5 seconds.
 
 The number of threads follows `data.table::getDTthreads()` and can be changed
 with `data.table::setDTthreads()`.
 
-### Enabling OpenMP on macOS
+When cdcanthro is installed, a `configure` script tests whether OpenMP works
+and turns it on if it does:
 
-Apple's compiler can build OpenMP code but does not include the OpenMP header
-file, `omp.h`. The steps below get the header from
-[Homebrew](https://brew.sh)'s `libomp` and link to the OpenMP runtime library,
-`libomp.dylib`, that is already included in R for macOS from CRAN (version
-4.3.0 or later). These directions are for Macs with Apple Silicon (M-series)
-processors. 
+- **Windows and Linux:** OpenMP is used automatically.
+- **macOS:** the CRAN binary uses OpenMP, linking to the OpenMP runtime
+  (`libomp.dylib`) that is included in R for macOS from CRAN (version 4.3.0 or
+  later). Installing from source also uses OpenMP; it needs only Apple's
+  command-line tools (`xcode-select --install`), not Homebrew.
 
+cdcanthro runs single-threaded on a Mac in these cases:
 
-1. Install Apple's command-line tools, if they are not already installed:
+- R that is not CRAN's build, for example R installed with Homebrew or conda.
+- Binaries from repositories other than CRAN, such as Posit Package Manager.
+  To get CRAN's binary, install with
+  `install.packages("cdcanthro", repos = "https://cloud.r-project.org")`.
+- R older than 4.3.0.
 
-   ```sh
-   xcode-select --install
-   ```
-
-2. Install `libomp` with Homebrew:
-
-   ```sh
-   brew install libomp
-   ```
-
-3. Add these two lines to `~/.R/Makevars`, creating the file if it does not
-   exist:
-
-   ```make
-   CPPFLAGS += -Xclang -fopenmp -I/opt/homebrew/opt/libomp/include
-   LDFLAGS  += -L/Library/Frameworks/R.framework/Resources/lib -lomp
-   ```
-
-   The first line turns on OpenMP in Apple's compiler and points it to
-   Homebrew's `omp.h`. The second links to the copy of `libomp.dylib` inside R,
-   so every package uses the same OpenMP runtime as R; this path follows R
-   upgrades. To add the lines from Terminal:
-
-   ```sh
-   mkdir -p ~/.R
-   cat >> ~/.R/Makevars <<'EOF'
-   CPPFLAGS += -Xclang -fopenmp -I/opt/homebrew/opt/libomp/include
-   LDFLAGS  += -L/Library/Frameworks/R.framework/Resources/lib -lomp
-   EOF
-   ```
-
-4. Install cdcanthro from source:
-
-   ```r
-   install.packages("cdcanthro", type = "source")
-   ```
-
-To confirm that the installed copy is multithreaded, run this in Terminal. It
-should print `___kmpc_fork_call`:
+To check whether your installed copy uses OpenMP, run this in Terminal. It
+prints `___kmpc_fork_call` on a Mac (or names beginning with `GOMP_` on Linux)
+if OpenMP is in use, and nothing otherwise:
 
 ```sh
-nm -u "$(Rscript -e 'cat(system.file("libs", "cdcanthro.so", package = "cdcanthro"))')" | grep kmpc_fork_call
+nm -u "$(Rscript -e 'cat(system.file("libs", "cdcanthro.so", package = "cdcanthro"))')" | grep -E "kmpc_fork_call|GOMP_parallel"
 ```
-
-Notes:
-
-- An AI agent, such as Claude, can help with setting up OpenMP on a Mac.
-- `~/.R/Makevars` applies to every package you build from source. With these
-  settings, other packages that use OpenMP can also build with OpenMP when
-  installed from source. CRAN binaries are not affected. To undo the change,
-  delete the two lines.
-- Installing the CRAN binary again, for example through `update.packages()`,
-  makes cdcanthro single-threaded again. Reinstall it from source afterward.
-- `brew upgrade` also updates `libomp`. If a source install fails after you
-  upgrade Homebrew, R, or Xcode, check these settings first.
 
 ## Bug reports
 

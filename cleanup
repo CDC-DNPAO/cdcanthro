@@ -1,0 +1,7 @@
+#!/bin/sh
+# cleanup -- R runs this after building or installing the package (and
+# R CMD build runs it before making the tarball). It removes the files that
+# configure generated, so they never end up in the tarball or in git.
+rm -f src/Makevars config.log
+rm -rf omp-test-*
+exit 0

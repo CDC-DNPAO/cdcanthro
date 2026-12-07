@@ -123,10 +123,9 @@ returns a \code{data.table}, and a tibble (\code{tbl_df}) returns a tibble
 Percentiles are computed by compiled code that uses OpenMP multithreading when it is
 available. The number of threads follows \code{data.table::getDTthreads()} and can be
 changed with \code{data.table::setDTthreads()}. OpenMP is typically unavailable with
-Apple's compilers, so on macOS this code runs single-threaded. With a 27-million-row
-dataset, multithreading runs about 0.5 seconds faster on an M6 Mac mini. See
-\url{https://github.com/CDC-DNPAO/cdcanthro#multithreading-on-macos} for how to
-enable multithreading on macOS by installing from source.
+Apple's compilers, but a configuration file enoables multithreading for most Mac users from the
+binary. With a 27-million-row dataset, multithreading runs about 0.5 seconds faster on an M6 Mac mini. See
+See \url{https://github.com/CDC-DNPAO/cdcanthro#multithreading-on-macos}.
 }
 \value{
 A \code{data.table}, \code{data.frame}, or tibble containing the original

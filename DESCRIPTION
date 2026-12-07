@@ -29,14 +29,7 @@ Language: en-US
 Encoding: UTF-8
 LazyData: true
 ByteCompile: true
-Depends:
-    R (>= 3.5.0)
-Imports:
-    data.table (>= 1.15.0),
-    stats,
-    utils
-Suggests:
-    tibble,
-    callr,
-    testthat (>= 3.1.5)
+Depends: R (>= 3.5.0)
+Imports: data.table (>= 1.15.0), stats, utils
+Suggests: tibble, callr, testthat (>= 3.1.5)
 Config/testthat/edition: 3
