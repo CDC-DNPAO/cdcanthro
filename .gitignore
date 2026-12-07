@@ -13,3 +13,9 @@
 **/*.quarto_ipynb
 src/*.o
 src/*.so
+
+src/Makevars
+config.log
+omp-test-*
+build/
+.Rproj.user/

@@ -125,7 +125,7 @@ available. The number of threads follows \code{data.table::getDTthreads()} and c
 changed with \code{data.table::setDTthreads()}. OpenMP is typically unavailable with
 Apple's compilers, but a configuration file enoables multithreading for most Mac users from the
 binary. With a 27-million-row dataset, multithreading runs about 0.5 seconds faster on an M6 Mac mini. See
-See \url{https://github.com/CDC-DNPAO/cdcanthro#multithreading-on-macos}.
+See \url{https://github.com/CDC-DNPAO/cdcanthro#multithreading}.
 }
 \value{
 A \code{data.table}, \code{data.frame}, or tibble containing the original
