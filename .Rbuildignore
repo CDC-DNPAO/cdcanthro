@@ -12,3 +12,4 @@
 (^|/)\.Rhistory$
 (^|/)\.Rapp\.history$
 CONFLICT
+^CRAN-SUBMISSION$

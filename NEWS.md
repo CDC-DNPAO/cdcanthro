@@ -1,3 +1,11 @@
+# cdcanthro 0.8.0 -----
+
+* If a child's age is 730 days and 30.4375 days/month was used in the conversion,
+  this child now receives an age of 24.0 months so that he/she is included in the
+  cdc_z() calculations. Previously, the calculated age was < 24 months. Gradual
+  z-scores are also calculated for this child based on the blended CDC and WHO
+  z-score.
+
 # cdcanthro 0.7.0 (2026-12-05)
 
 * Percentiles in cdc_z() are now computed by a small compiled C++ routine,

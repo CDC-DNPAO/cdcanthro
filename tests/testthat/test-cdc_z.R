@@ -137,11 +137,12 @@ test_that("ages from 24.0 to 24.5 months get values (documented lower limit)", {
   out <- cdc_z(d)
   expect_false(anyNA(out$waz))
   expect_equal(out$waz, rep(0, 3), tolerance = 1e-10)
-  expect_true(is.na(cdc_z(data.frame(sex = 1, agemos = c(23.99, 30.5), wt = 13))$waz[1]))
+  # 23.98 is just under 730 / 30.4375 = 23.9836 (age 730 days), the lowest age included
+  expect_true(is.na(cdc_z(data.frame(sex = 1, agemos = c(23.98, 30.5), wt = 13))$waz[1]))
 })
 
 test_that("ages outside 24 to < 240 months give NA but keep the row", {
-  d <- data.frame(sex = 1, agemos = c(12.5, 23.9, 241.5, NA, ages[1]), wt = 15)
+  d <- data.frame(sex = 1, agemos = c(12.5, 23.98, 241.5, NA, ages[1]), wt = 15)
   out <- cdc_z(d)
   expect_equal(nrow(out), 5L)
   expect_true(all(is.na(out$waz[1:4])))

@@ -21,18 +21,19 @@ This is an update from 0.6.0 to 0.7.0.
   height (cdc_z) or weight and length/height (who_z).
 * The WHO LMS reference table was recreated from the current WHO website; the
   largest change in any L, M, or S value is 3.8e-6.
-* cdc_z() and who_z() now warn about likely mistakes in age units.
-* Documentation corrections and additions, including suggested outlier
-  cutpoints for the CDC modified z-scores.
+* Warnings about likely mistakes in age units.
+* Switched from dataset merges to match() lookups.
+* Documentation corrections and additions. 
 
 ## Test environments
 * local macOS (Apple silicon), R 4.6.2
 * win-builder (devtools::check_win_devel())
 * macOS builder (devtools::check_mac_release())
+* Intel-based macOS (rhub_check())
 
 ## R CMD check results
 0 errors | 0 warnings | 1 notes
-(win-builder notes that there is a configuration script)
+(win-builder notes that there is a configuration script; no notes in other environments)
 
 ## Reverse dependencies
-None
+essential8

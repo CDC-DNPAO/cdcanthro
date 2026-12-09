@@ -1,7 +1,7 @@
 Package: cdcanthro
 Title: Standardized Metrics Based on the CDC and WHO Growth Charts
-Version: 0.7.0
-Date: 2026-12-05
+Version: 0.7.5
+Date: 2026-12-09
 Authors@R: c(
     person("David", "Freedman",
            role = c("aut", "cre"),

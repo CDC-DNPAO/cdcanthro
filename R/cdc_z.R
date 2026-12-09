@@ -182,7 +182,7 @@ cdc_z <- function(data,
   # < 24.5 are interpolated between 23.5 and 24.5. Ages under 24 and ages
   # >= 240 are excluded from uages, find no reference row, and get NA.
   ref_data <- cdcanthro::cdc_ref_data  # ages 23.5, 24.5, ..., 239.5, 240
-  uages <- uages[uages >= 24 & uages < 240]
+  uages <- uages[uages >= 730 / 30.4375 & uages < 240]  # include age 730 days (2.0 y)
 
   # Interpolate only if some age is off the grid; otherwise subset.
   need_interp <- !all(uages %in% ref_data$age)

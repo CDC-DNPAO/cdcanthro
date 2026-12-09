@@ -75,9 +75,10 @@ NHANES), add 0.5, because a value such as 36 represents the interval \code{[36, 
 If every age is a whole number, the function adds 0.5 itself during the calculations and
 warns that it has done so; the input ages are not changed.
 
-If age is in days, divide by 30.4375 so that a child who is 3672 days old
-would have an age in months of 120.641. For additional information on age,
-see the \sQuote{See Also} section below.
+If age is in days, divide by 30.4375; for example, a child who is 3672 days
+old is 120.641 months old. A child who is 730 days old (exactly 2 years) is
+then 23.984 months old, slightly under the 24-month lower limit of the CDC
+charts; \code{cdc_z()} includes this child.
 
 If \code{all_vars = TRUE}, all variables in the Freedman et al. paper will be
 output, along with the L, M, and S values for each child and the value of

@@ -9,17 +9,22 @@ g0 <- data.frame(
   who_bmiz = 1.0, bmiz = 0.1
 )
 
-test_that("WHO through 730 days, CDC from 1826 days, linear blend between", {
+test_that("WHO before 730 days, CDC from 1826 days, linear blend from 730 days", {
+  # 730 days (730 / 365.25 = 1.9986 years) is in the blend, where the CDC
+  # weight is clamped at 0, so its value equals the WHO z-score.
   out <- gradual_z(g0)
-  who <- g0$agedays <= 730
+  who <- g0$agedays <  730
   cdc <- g0$agedays >= 1826
   mid <- !who & !cdc
   y <- g0$agedays[mid] / 365.25
+  c_wt <- pmax(y - 2, 0)   # CDC weight; 0 at 730 days (730 / 365.25 < 2)
   expect_equal(out$grad_waz[who], g0$who_waz[who])
   expect_equal(out$grad_waz[cdc], g0$waz[cdc])
   expect_equal(out$grad_waz[mid],
-               (g0$who_waz[mid] * (5 - y) + g0$waz[mid] * (y - 2)) / 3, tolerance = 1e-12)
-  expect_equal(out$grad_haz[mid], (0.2 * (5 - y) - 0.4 * (y - 2)) / 3, tolerance = 1e-12)
+               (g0$who_waz[mid] * (3 - c_wt) + g0$waz[mid] * c_wt) / 3, tolerance = 1e-12)
+  expect_equal(out$grad_haz[mid], (0.2 * (3 - c_wt) - 0.4 * c_wt) / 3, tolerance = 1e-12)
+  # At 730 days the blend equals the WHO z-score exactly
+  expect_equal(out$grad_waz[g0$agedays == 730], g0$who_waz[g0$agedays == 730])
 })
 
 test_that("the blend is continuous at both ends", {
@@ -96,7 +101,7 @@ test_that("who_z() -> cdc_z() -> gradual_z(data) works with default names", {
   d <- cdc_z(d)
   out <- gradual_z(d)
   expect_true(all(c("grad_waz", "grad_haz", "grad_bmiz") %in% names(out)))
-  early <- out$agedays <= 730
+  early <- out$agedays <  730
   late  <- out$agedays >= 1826
   expect_equal(out$grad_waz[early], out$who_waz[early])
   expect_equal(out$grad_waz[late],  out$waz[late])

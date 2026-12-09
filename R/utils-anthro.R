@@ -169,7 +169,7 @@ check_units <- function(age, unit = c("months", "days"), ht = NULL,
   if (!is.finite(mx)) return(invisible(NULL))
 
   if (unit == "months") {
-    if (mx < 24) {
+    if (mx < 730 / 30.4375) { # so the an age of 730 days is included
       warning("All ages are < 24 months, so all CDC results are NA. ",
               "Is age in years or days?", call. = FALSE)
     } else {
