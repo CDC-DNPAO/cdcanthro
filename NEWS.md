@@ -1,11 +1,11 @@
-# cdcanthro 0.8.0 -----
+# cdcanthro 0.7.5 -----
 
 * cdc_z() now includes a child aged 730 days (2.0 years). With age in months
   = days / 30.4375, this child is 23.98 months old, just under the 24-month
   lower limit of the CDC charts, and previously got NA. The age is used as
   given (it is not changed to 24.0); the reference values are interpolated at
-  23.98 months. For gradual_z(), the CDC weight in the blend is 0 at 730 days,
-  so this child's gradual z-score equals the WHO z-score.
+  23.98 months. For gradual_z(), the CDC weight in the blend (weighted average)
+  is 0 at 730 days, so this child's gradual z-score equals the WHO z-score.
 * cdc_z() now uses the log form of the LMS equation, log(X/M)/S, only when
   |L| < 1e-4; previously it used |L| < 0.01, as in the CDC SAS program. Only
   height is affected (L for weight and BMI is never near 0 in the CDC tables).
