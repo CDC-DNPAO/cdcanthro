@@ -252,23 +252,26 @@ cdc_z <- function(data,
     work[, let(wl = rc("wl"), wm = rc("wm"))]
     work[, waz     := ((wt / wm)^wl - 1) * rc("inv_wl_ws")]
     work[, mod_waz := (wt - wm) / (0.5 * fifelse(wt < wm, rc("wt_sdm2"), rc("wt_sdp2")))]
-    # The CDC SAS program switches to the log (L = 0) form when |L| < 0.01.
-    # wl in cdc_ref_data is always <= -0.197, so that can never happen for
-    # weight and the rule is applied to height only (below).
+    # cdc_z() switches to the log (L = 0) form when |L| < 1e-4 (the CDC SAS
+    # program uses |L| < 0.01). wl in cdc_ref_data is always <= -0.197, so
+    # neither rule can apply to weight; it is applied to height only (below).
     # work[, wap := 100 * pnorm(waz)]
     work[, wap := 100 * fast_pnorm(waz)]
     work[, c("wl", "wm") := NULL]
   }
 
   if (has_ht) {
-    # L, M and S are stored on `work` because the |L| < 0.01 line below
+    # L, M and S are stored on `work` because the |L| < 1e-4 line below
     # subsets rows by them; dropped at the end of the block.
     work[, let(hl = rc("hl"), hm = rc("hm"), hs = rc("hs"))]
     work[, haz     := ((ht / hm)^hl - 1) * rc("inv_hl_hs")]
     work[, mod_haz := (ht - hm) / (0.5 * fifelse(ht < hm, rc("ht_sdm2"), rc("ht_sdp2")))]
-    # Log form when |L| < 0.01, as in the CDC SAS program. hl crosses zero
-    # (range -0.39 to 2.24), so this applies at some ages.
-    work[abs(hl) < 0.01, haz := log(ht / hm) / hs]
+    # Log form when |L| < 1e-4. hl crosses zero (range -0.39 to 2.24), so
+    # this applies at interpolated ages near the crossing (about 32 months
+    # for boys, 58 for girls); no table row has |L| < 1e-4. The CDC SAS
+    # program uses |L| < 0.01, so for 1e-4 <= |L| < 0.01 haz differs from
+    # SAS by up to 0.0014 (hap by up to 0.006) in the SAS test data.
+    work[abs(hl) < 1e-4, haz := log(ht / hm) / hs]
     #fast_pnorm is in C++
     work[, hap := 100 * fast_pnorm(haz)]
     work[, c("hl", "hm", "hs") := NULL]
@@ -289,7 +292,7 @@ cdc_z <- function(data,
       bmiz        = (bmi_ratio^bl - 1) * rc("inv_bl_bs")
     )]
     # No log-form switch for BMI: bl in cdc_ref_data is always <= -0.95,
-    # far from the 0.01 threshold used for weight and height.
+    # far from the 1e-4 threshold used for weight and height.
     # work[, let(bmip = 100 * pnorm(bmiz))]
     work[, bmip := 100 * fast_pnorm(bmiz)]
     work[, let(ebp = bmip, ebz = bmiz)]

@@ -33,9 +33,9 @@ who_len_rows <- function(sexn, len) {
 
 # Measurement at z-score z (inverse of the LMS transformation).
 # bc_x(): plain Box-Cox, as in who_z() and for CDC BMI.
-# lms_x(): CDC weight/height convention -- log form when |L| < 0.01.
+# lms_x(): CDC weight/height convention in cdc_z() -- log form when |L| < 1e-4.
 bc_x  <- function(z, l, m, s) m * (1 + l * s * z)^(1 / l)
-lms_x <- function(z, l, m, s) ifelse(abs(l) < 0.01, m * exp(s * z), bc_x(z, l, m, s))
+lms_x <- function(z, l, m, s) ifelse(abs(l) < 1e-4, m * exp(s * z), bc_x(z, l, m, s))
 
 # Non-integer ages (months) present in the CDC table, near the targets.
 cdc_test_ages <- function(targets = c(36, 84, 150, 210)) {

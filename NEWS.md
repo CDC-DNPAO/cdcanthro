@@ -1,10 +1,18 @@
 # cdcanthro 0.8.0 -----
 
-* If a child's age is 730 days and 30.4375 days/month was used in the conversion,
-  this child now receives an age of 24.0 months so that he/she is included in the
-  cdc_z() calculations. Previously, the calculated age was < 24 months. Gradual
-  z-scores are also calculated for this child based on the blended CDC and WHO
-  z-score.
+* cdc_z() now includes a child aged 730 days (2.0 years). With age in months
+  = days / 30.4375, this child is 23.98 months old, just under the 24-month
+  lower limit of the CDC charts, and previously got NA. The age is used as
+  given (it is not changed to 24.0); the reference values are interpolated at
+  23.98 months. For gradual_z(), the CDC weight in the blend is 0 at 730 days,
+  so this child's gradual z-score equals the WHO z-score.
+* cdc_z() now uses the log form of the LMS equation, log(X/M)/S, only when
+  |L| < 1e-4; previously it used |L| < 0.01, as in the CDC SAS program. Only
+  height is affected (L for weight and BMI is never near 0 in the CDC tables).
+  For 1e-4 <= |L| < 0.01, which occurs at about 32.1-32.3 and 39.5-39.6 months
+  for boys and 57.3-58.2 and 101.6-103.0 months for girls, height z-scores can
+  differ from those of the CDC SAS program; in the 10,000-child SAS test data
+  the largest differences are 0.0014 for haz and 0.006 for hap.
 
 # cdcanthro 0.7.0 (2026-12-05)
 

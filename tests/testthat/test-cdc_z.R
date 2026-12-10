@@ -33,19 +33,44 @@ test_that("LMS round trip: a measurement at z returns z", {
   }
 })
 
-test_that("weight and height use the log form when |L| < 0.01 (CDC SAS rule)", {
-  r <- ref_table("cdc_ref_data")
-  r <- r[r$age > 24 & r$age %% 1 != 0, ]
-  near0 <- r[abs(r$wl) < 0.01 | abs(r$hl) < 0.01, ]
-  skip_if(nrow(near0) == 0, "no reference rows with |L| < 0.01")
-  d <- data.frame(sex = near0$sexn, agemos = near0$age,
-                  wt = near0$wm * exp(near0$ws * 1.3),
-                  ht = near0$hm * exp(near0$hs * 1.3))
-  out <- cdc_z(d)
-  if (any(abs(near0$wl) < 0.01))
-    expect_equal(out$waz[abs(near0$wl) < 0.01], rep(1.3, sum(abs(near0$wl) < 0.01)), tolerance = 1e-10)
-  if (any(abs(near0$hl) < 0.01))
-    expect_equal(out$haz[abs(near0$hl) < 0.01], rep(1.3, sum(abs(near0$hl) < 0.01)), tolerance = 1e-10)
+test_that("height uses the log form only when |L| < 1e-4", {
+  # No row of the CDC table has |L| < 1e-4, but height L crosses zero between
+  # rows, so interpolated ages near the crossing do. As in
+  # test-sas-validation.R, L is interpolated at each age as cdc_z() does.
+  # Weight L is never near 0 (always <= -0.197), so only height is tested.
+  r <- as.data.frame(cdcanthro::cdc_ref_data)
+  targets <- c(0, 5e-4, 0.005)   # |L| at the three test ages for each sex
+  d <- NULL
+  for (s in 1:2) {
+    rs <- r[r$sexn == s & r$age > 24, ]
+    i  <- which(diff(sign(rs$hl)) != 0)[1]   # first sign change of height L
+    skip_if(is.na(i), "height L does not cross zero")
+    a  <- rs$age[i:(i + 1)]
+    hl <- rs$hl[i:(i + 1)]
+    # Ages where the interpolated L is 0 (log form), 5e-4 (Box-Cox, but the log
+    # form under the earlier |L| < 0.001 rule) and 0.005 (Box-Cox, but the log
+    # form under the CDC SAS |L| < 0.01 rule)
+    age_at <- function(target) a[1] + (target - hl[1]) * diff(a) / diff(hl)
+    ages <- age_at(targets * sign(hl[2]))
+    L <- stats::approx(rs$age, rs$hl, xout = ages)$y
+    M <- stats::approx(rs$age, rs$hm, xout = ages)$y
+    S <- stats::approx(rs$age, rs$hs, xout = ages)$y
+    d <- rbind(d, data.frame(sex = s, agemos = ages, L = L, M = M, S = S))
+  }
+  logf <- abs(d$L) < 1e-4
+  expect_equal(sum(logf), 2L)                       # the L = 0 age, each sex
+  expect_true(all(abs(d$L[!logf]) >= 1e-4 & abs(d$L[!logf]) < 0.01))
+
+  z <- 1.3
+  # The height at z = 1.3 under the formula cdc_z() should use at each age
+  d$ht <- ifelse(logf, d$M * exp(d$S * z), bc_x(z, d$L, d$M, d$S))
+  out <- cdc_z(d[c("sex", "agemos", "ht")])
+  expect_equal(out$haz, rep(z, 6), tolerance = 1e-10)
+
+  # At |L| = 5e-4 and 0.005 the log form gives a different z-score, so this
+  # test fails if the threshold goes back to 0.001 or to 0.01 (CDC SAS).
+  log_rule <- log(d$ht[!logf] / d$M[!logf]) / d$S[!logf]
+  expect_true(all(abs(log_rule - z) > 1e-6))
 })
 
 test_that("modified z-scores are +/-2 at the LMS +/-2 SD values", {

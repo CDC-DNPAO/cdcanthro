@@ -33,6 +33,10 @@ test_that("LMS round trip within +/-3: a measurement at z returns z", {
 test_that("round trip holds where L is close to 0 (weight 603-709 days, BMI 91-118)", {
   r <- ref_table("who_ref_data")
   r <- r[r$denom == "forage", ]
+  # who_z() always uses the Box-Cox form (there is no log-form switch as in
+  # cdc_z()), so this checks that Box-Cox stays accurate where L is close to 0.
+  # 0.01 here only selects those rows; it is not cdc_z()'s 1e-4 cutpoint. The
+  # smallest |L| in these WHO tables is 1e-4 (weight) and 3e-4 (BMI).
   for (pair in list(c("wei_l", "wei_m", "wei_s", "wt",  "who_waz"),
                     c("bmi_l", "bmi_m", "bmi_s", "bmi", "who_bmiz"))) {
     near0 <- r[abs(r[[pair[1]]]) < 0.01, ]

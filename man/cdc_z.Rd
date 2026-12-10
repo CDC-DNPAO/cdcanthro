@@ -88,8 +88,10 @@ Weight, height, and (for children without obesity) BMI z-scores are calculated a
 \deqn{Z = ((X / M)^L - 1) / (L \times S)}
 where \code{X} is the child's measurement, \code{L} is the Box-Cox power
 for normality for the child's sex and age, \code{M} is the median, and
-\code{S} is the coefficient of variation. When \eqn{|L| < 0.01} the log form
-\eqn{Z = \log(X / M) / S} is used, as in the CDC SAS program. Reference data are the
+\code{S} is the coefficient of variation. When \eqn{|L| < 10^{-4}} the log form
+\eqn{Z = \log(X / M) / S} is used. (The CDC SAS program uses \eqn{|L| < 0.01};
+for \eqn{10^{-4} \le |L| < 0.01}, which occurs only for height, the two can
+differ by up to about 0.0014 in the height z-score.) Reference data are the
 merged LMS files from the CDC (see \sQuote{See Also}).
 
 For children with obesity (BMI at or above the 95th percentile), BMI percentiles are
