@@ -1,4 +1,4 @@
-# cdcanthro 0.7.5 -----
+# cdcanthro 0.8.0 -----
 
 * New fread_sas() ("fast read SAS") reads SAS data files (.sas7bdat) into a
   data.table, decoding whole pages of rows at once in compiled C++. The file

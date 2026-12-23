@@ -8,9 +8,11 @@
 `cdcanthro` calculates sex- and age-standardized z-scores, percentiles and
 related metrics for weight, height (or length), BMI and head circumference
 in children, using the LMS (lambda-mu-sigma) method and the reference
-tables of the CDC Growth Charts and the WHO Child Growth Standards.
+tables of the CDC Growth Charts and the WHO Child Growth Standards. There is a fourth function, 
+fread_sas, which is 5 - to 10-fold faster than haven::read_sas for reading sas7bdat
+files.
 
-Three functions:
+Three growth chart functions:
 
 | Function | Reference | Ages | Main outputs |
 |:--------------|:-------------------|:-----------------|:---------------------------------------------|
@@ -30,6 +32,9 @@ extended BMI metrics of Wei et al. (2020) and Hales et al. (2022) for
 children with obesity, and is checked against SAS output in the package
 tests. The functions are written with `data.table` so they're fast even
 in very large (eg, 100 M records) datasets. 
+
+Use of AI. Parts of cdcanthro, including all the code for fread_sas(), were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman reviewed the changes and is responsible for the package. Results are tested against the CDC SAS program, the WHO anthro package and haven; see ?fread_sas for details. Claude was also used to improve the performance of cdc_z and
+who_z.
 
 ## Installation
 
