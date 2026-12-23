@@ -4,9 +4,29 @@
 #include <R_ext/Rdynload.h>
 
 extern SEXP C_fast_pnorm(SEXP x, SEXP nthreads);
+extern SEXP C_lms_z(SEXP x, SEXP idx, SEXP L, SEXP M, SEXP S, SEXP INV,
+                    SEXP log_eps, SEXP nthreads);
+extern SEXP C_mod_z(SEXP x, SEXP idx, SEXP M, SEXP SDM2, SEXP SDP2,
+                    SEXP nthreads);
+extern SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
+                              SEXP row_start, SEXP row_count, SEXP keep,
+                              SEXP row_len, SEXP col_offset, SEXP col_width,
+                              SEXP col_numeric, SEXP big_endian,
+                              SEXP max_rows, SEXP out, SEXP out_start,
+                              SEXP nthreads, SEXP lev, SEXP nlev, SEXP fmax);
+extern SEXP C_sas7bdat_levels(SEXP lev, SEXP n, SEXP w);
+extern SEXP C_sas7bdat_recode(SEXP cols, SEXP maps, SEXP nthreads);
+extern SEXP C_sas7bdat_pread(SEXP path, SEXP offset, SEXP nbytes,
+                             SEXP nthreads);
 
 static const R_CallMethodDef CallEntries[] = {
   {"C_fast_pnorm", (DL_FUNC) &C_fast_pnorm, 2},
+  {"C_lms_z",      (DL_FUNC) &C_lms_z,      8},
+  {"C_mod_z",      (DL_FUNC) &C_mod_z,      6},
+  {"C_sas7bdat_decode", (DL_FUNC) &C_sas7bdat_decode, 18},
+  {"C_sas7bdat_levels", (DL_FUNC) &C_sas7bdat_levels, 3},
+  {"C_sas7bdat_recode", (DL_FUNC) &C_sas7bdat_recode, 3},
+  {"C_sas7bdat_pread",  (DL_FUNC) &C_sas7bdat_pread,   4},
   {NULL, NULL, 0}
 };
 

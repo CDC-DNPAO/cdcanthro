@@ -245,61 +245,65 @@ cdc_z <- function(data,
   # ref_idx <- ref_index_lookup(ref_data, work, on = c(sexn = "sex_n", "age"))
   ref_idx <- ref_match_lookup(ref_data, "age",     work$sex_n, work$age)
   rc      <- ref_idx$rc
+  idx     <- ref_idx$idx
+
+  # The LMS and modified z-scores are computed in C by lms_z() and mod_z()
+  # (R/lms_z.R), which read ref_data through idx, so no n-length copies of
+  # the reference columns are made. They give results identical to the R
+  # expressions shown in the comments.
 
   if (has_wt) {
-    # L, M and S are stored on `work` because each is used more than once
-    # below; dropped at the end of the block.
-    work[, let(wl = rc("wl"), wm = rc("wm"))]
-    work[, waz     := ((wt / wm)^wl - 1) * rc("inv_wl_ws")]
-    work[, mod_waz := (wt - wm) / (0.5 * fifelse(wt < wm, rc("wt_sdm2"), rc("wt_sdp2")))]
-    # cdc_z() switches to the log (L = 0) form when |L| < 1e-4 (the CDC SAS
-    # program uses |L| < 0.01). wl in cdc_ref_data is always <= -0.197, so
-    # neither rule can apply to weight; it is applied to height only (below).
+    #   waz     = ((wt / wm)^wl - 1) * inv_wl_ws
+    #   mod_waz = (wt - wm) / (0.5 * fifelse(wt < wm, wt_sdm2, wt_sdp2))
+    # cdc_z() switches to the log (L = 0) form when |L| < 1e-6. wl in
+    # cdc_ref_data is always <= -0.197, so this cannot apply to weight; it is
+    # applied to height only (below).
+    work[, waz     := lms_z(wt, idx, ref_data, "wl", "wm", "ws", inv = "inv_wl_ws")]
+    work[, mod_waz := mod_z(wt, idx, ref_data, "wm", "wt_sdm2", "wt_sdp2")]
     # work[, wap := 100 * pnorm(waz)]
     work[, wap := 100 * fast_pnorm(waz)]
-    work[, c("wl", "wm") := NULL]
   }
 
   if (has_ht) {
-    # L, M and S are stored on `work` because the |L| < 1e-4 line below
-    # subsets rows by them; dropped at the end of the block.
-    work[, let(hl = rc("hl"), hm = rc("hm"), hs = rc("hs"))]
-    work[, haz     := ((ht / hm)^hl - 1) * rc("inv_hl_hs")]
-    work[, mod_haz := (ht - hm) / (0.5 * fifelse(ht < hm, rc("ht_sdm2"), rc("ht_sdp2")))]
-    # Log form when |L| < 1e-4. hl crosses zero (range -0.39 to 2.24), so
+    #   haz     = ((ht / hm)^hl - 1) * inv_hl_hs, or log(ht / hm) / hs
+    #             where |hl| < 1e-6
+    #   mod_haz = (ht - hm) / (0.5 * fifelse(ht < hm, ht_sdm2, ht_sdp2))
+    # Log form when |L| < 1e-6. hl crosses zero (range -0.39 to 2.24), so
     # this applies at interpolated ages near the crossing (about 32 months
-    # for boys, 58 for girls); no table row has |L| < 1e-4. The CDC SAS
-    # program uses |L| < 0.01, so for 1e-4 <= |L| < 0.01 haz differs from
-    # SAS by up to 0.0014 (hap by up to 0.006) in the SAS test data.
-    work[abs(hl) < 1e-4, haz := log(ht / hm) / hs]
+    # for boys, 58 for girls); no table row has |L| < 1e-6.
+    work[, haz     := lms_z(ht, idx, ref_data, "hl", "hm", "hs", inv = "inv_hl_hs",
+                            log_eps = 1e-6)]
+    work[, mod_haz := mod_z(ht, idx, ref_data, "hm", "ht_sdm2", "ht_sdp2")]
     #fast_pnorm is in C++
     work[, hap := 100 * fast_pnorm(haz)]
-    work[, c("hl", "hm", "hs") := NULL]
   }
 
   if (have_bmi) {
     # Reference columns stored on `work` because each is used more than once:
-    # bl and bm in several formulas, p95 and sigma by the extended-BMI lines
-    # below, which subset rows (bmip >= 95).
-    work[, let(bl = rc("bl"), bm = rc("bm"), p95 = rc("p95"), sigma = rc("sigma"))]
+    # bm in several formulas, p95 and sigma by the extended-BMI lines below,
+    # which subset rows (bmip >= 95). bl is needed only for the all_vars
+    # output and is gathered there.
+    work[, let(bm = rc("bm"), p95 = rc("p95"), sigma = rc("sigma"))]
 
     # --- ALWAYS COMPUTED ---
+    #   mod_bmiz = (bmi - bm) / (0.5 * fifelse(bmi < bm, bmi_sdm2, bmi_sdp2))
+    #   bmiz     = ((bmi / bm)^bl - 1) * inv_bl_bs
     work[, bmi_ratio := bmi / bm]
     work[, let(
       perc_median = (bmi_ratio - 1) * 100,
       bmip95      = 100 * (bmi / p95),
-      mod_bmiz    = (bmi - bm) / (0.5 * fifelse(bmi < bm, rc("bmi_sdm2"), rc("bmi_sdp2"))),
-      bmiz        = (bmi_ratio^bl - 1) * rc("inv_bl_bs")
+      mod_bmiz    = mod_z(bmi, idx, ref_data, "bm", "bmi_sdm2", "bmi_sdp2"),
+      bmiz        = lms_z(bmi, idx, ref_data, "bl", "bm", "bs", inv = "inv_bl_bs")
     )]
     # No log-form switch for BMI: bl in cdc_ref_data is always <= -0.95,
-    # far from the 1e-4 threshold used for weight and height.
+    # far from the 1e-6 threshold used for weight and height.
     # work[, let(bmip = 100 * pnorm(bmiz))]
     work[, bmip := 100 * fast_pnorm(bmiz)]
     work[, let(ebp = bmip, ebz = bmiz)]
 
     # --- all_vars EXTRAS ONLY ---
     if (isTRUE(all_vars)) {
-      work[, bs := rc("bs")]
+      work[, let(bl = rc("bl"), bs = rc("bs"))]
       sref <- rc("sref")
       work[, let(
         dist_median = bmi - bm,
@@ -340,7 +344,7 @@ cdc_z <- function(data,
              c('bmiz',      'bmip',      'ebp',  'ebz'),
              c('orig_bmiz', 'orig_bmip', 'bmip', 'bmiz'))
     # Without all_vars these reference columns are not returned.
-    if (!isTRUE(all_vars)) work[, c("sigma", "bl", "bm") := NULL]
+    if (!isTRUE(all_vars)) work[, c("sigma", "bm") := NULL]
   }
 
   # --- OUTPUT ---

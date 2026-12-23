@@ -106,7 +106,7 @@ version.
 | `gradual_z()` | `agedays`    | days   | 730 to 1826               |
 
 Give age as precisely as you have it. If ages are *completed* months
-(integers, as NHANES releases them), add 0.5 so that 36 means the midpoint
+(integers, as NHANES releases them), add 0.5 so that 36.5 would indicate the midpoint
 of month 36; `cdc_z()` does this itself, with a warning, when every age is
 a whole number. To convert days to months divide by 30.4375; to convert
 completed months to days, add 0.5, multiply by 30.4375 and round.
@@ -130,8 +130,7 @@ extrapolates the SD2 vs SD3 distance to values beyond +/-3 SD, as
 does the WHO `anthro` package.
 
 **Validation.** `cdc_z()` is checked against output of the CDC SAS program
-on a sample of children's measurements (`tests/testthat/fixtures/sas_cdc.csv`),
-with agreement to 1e-6 for every metric the SAS program produces. 
+on a sample of children's measurements (`tests/testthat/fixtures/sas_cdc.csv`). 
 `who_z()` is similarly checked against output from the `anthro` package on CRAN;
 `anthro` output is rounded to 2 decimal places.
 

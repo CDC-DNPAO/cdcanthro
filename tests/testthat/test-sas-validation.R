@@ -10,7 +10,7 @@
 # Tolerance: set it to match the digits SAS wrote to the CSV.
 #
 # Height near L = 0: the CDC SAS program uses the log form log(X/M)/S when
-# |L| < 0.01; cdc_z() uses it only when |L| < 1e-4. For 1e-4 <= |L| < 0.01
+# |L| < 0.01; cdc_z() uses it only when |L| < 1e-6. For 1e-6 <= |L| < 0.01
 # the two formulas differ slightly, so haz and hap are compared with SAS only
 # where both programs use the same formula. (Weight and BMI L are never
 # near 0 in the CDC tables.)
@@ -39,7 +39,7 @@ test_that("cdc_z() agrees with the CDC SAS program", {
 
   # Rows where R and SAS use different height formulas
   hl <- height_L(sas$sex, sas$agemos)
-  differ <- !is.na(hl) & abs(hl) >= 1e-4 & abs(hl) < 0.01
+  differ <- !is.na(hl) & abs(hl) >= 1e-6 & abs(hl) < 0.01
 
   for (v in vars) {
     r <- out[[v]]

@@ -46,24 +46,40 @@
 # (WHO 2006, Methods and Development, chapter 7). Length/height and head
 # circumference are not adjusted (correct = FALSE). NA inputs stay NA:
 # which() drops them from idx_hi / idx_lo.
-calc_who_z <- function(var, l, m, s, correct = FALSE) {
-  z <- ((var / m)^l - 1) / (l * s)
+#
+# idx is each child's row of the reference table `ref` (from
+# ref_match_lookup(), utils-anthro.R), and l, m, s are the names of its L, M
+# and S columns. The z-score is computed in C by lms_z() (R/lms_z.R), which
+# reads `ref` through idx, so no n-length copies of L, M and S are made; it
+# is identical to ((var / M)^L - 1) / (L * S) in R. The adjustment beyond
+# +/-3 needs L, M and S only for those few children, so it looks them up for
+# them alone.
+calc_who_z <- function(var, idx, ref, l, m, s, correct = FALSE) {
+  z <- lms_z(var, idx, ref, l, m, s)
 
   if (correct) {
     idx_hi <- which(z > 3)
     idx_lo <- which(z < -3)
 
     if (length(idx_hi) > 0) {
-      inv_l <- 1 / l[idx_hi]
-      sdp2 <- m[idx_hi] * (1 + 2 * l[idx_hi] * s[idx_hi])^inv_l
-      sdp3 <- m[idx_hi] * (1 + 3 * l[idx_hi] * s[idx_hi])^inv_l
+      k     <- idx[idx_hi]
+      lk    <- ref[[l]][k]
+      mk    <- ref[[m]][k]
+      sk    <- ref[[s]][k]
+      inv_l <- 1 / lk
+      sdp2 <- mk * (1 + 2 * lk * sk)^inv_l
+      sdp3 <- mk * (1 + 3 * lk * sk)^inv_l
       z[idx_hi] <- 3 + (var[idx_hi] - sdp3) / (sdp3 - sdp2)
     }
 
     if (length(idx_lo) > 0) {
-      inv_l <- 1 / l[idx_lo]
-      sdm2 <- m[idx_lo] * (1 - 2 * l[idx_lo] * s[idx_lo])^inv_l
-      sdm3 <- m[idx_lo] * (1 - 3 * l[idx_lo] * s[idx_lo])^inv_l
+      k     <- idx[idx_lo]
+      lk    <- ref[[l]][k]
+      mk    <- ref[[m]][k]
+      sk    <- ref[[s]][k]
+      inv_l <- 1 / lk
+      sdm2 <- mk * (1 - 2 * lk * sk)^inv_l
+      sdm3 <- mk * (1 - 3 * lk * sk)^inv_l
       z[idx_lo] <- -3 - (var[idx_lo] - sdm3) / (sdm3 - sdm2)
     }
   }
@@ -217,26 +233,25 @@ who_z <- function(data,
                                     c('sexn', 'agedays', lmscols), with = FALSE]
 
    # Look up each child's row of dref1 by (sex, agedays) with match()
-   # rather than a join. rc("wei_m") then returns the reference median weight
-   # for every row of `work` (NA where there is no match, e.g. age over 1826
-   # days). ref_match_lookup() (utils-anthro.R), which also explains rc()
-   ref1 <- ref_match_lookup(dref1, "agedays", work$sex_n, work$agedays)
-   rc   <- ref1$rc
+   # rather than a join. idx1 is NA where there is no match (e.g. age over
+   # 1826 days), which makes that child's z-scores NA. ref_match_lookup()
+   # (utils-anthro.R)
+   idx1 <- ref_match_lookup(dref1, "agedays", work$sex_n, work$agedays)$idx
 
    # Weight-based measures (waz, bmiz, and wflz below) use the WHO adjustment
    # beyond +/-3 SD (correct = TRUE); length/height and head circumference do
    # not. See calc_who_z() above.
    if (has_wt)
-     work[, waz := calc_who_z(wt, rc('wei_l'), rc('wei_m'), rc('wei_s'),
+     work[, waz := calc_who_z(wt, idx1, dref1, 'wei_l', 'wei_m', 'wei_s',
                               correct = TRUE)]
    if (has_lenhei)
-     work[, lhaz := calc_who_z(lenhei, rc('len_l'), rc('len_m'), rc('len_s'),
+     work[, lhaz := calc_who_z(lenhei, idx1, dref1, 'len_l', 'len_m', 'len_s',
                                correct = FALSE)]
    if (have_bmi)
-     work[, bmiz := calc_who_z(bmi, rc('bmi_l'), rc('bmi_m'), rc('bmi_s'),
+     work[, bmiz := calc_who_z(bmi, idx1, dref1, 'bmi_l', 'bmi_m', 'bmi_s',
                                correct = TRUE)]
    if (has_headc)
-     work[, headcz := calc_who_z(headc, rc('headc_l'), rc('headc_m'), rc('headc_s'),
+     work[, headcz := calc_who_z(headc, idx1, dref1, 'headc_l', 'headc_m', 'headc_s',
                                  correct = FALSE)]
 
    # ---- weight-for-length (with reference interpolation) ---------------------
@@ -274,9 +289,9 @@ who_z <- function(data,
       # sexes, whether it is the 0.1 cm grid or the interpolated table, as
       # ref_match_lookup() requires. len_2 is NA after 730 days, so those
       # children get NA wflz; lengths outside 45-110 cm also get NA.
-      ref2 <- ref_match_lookup(dref2, "len", work$sex_n, work$len_2)
-      work[, wflz := calc_who_z(wt, ref2$rc('wfl_l'), ref2$rc('wfl_m'),
-                                ref2$rc('wfl_s'), correct = TRUE)]
+      idx2 <- ref_match_lookup(dref2, "len", work$sex_n, work$len_2)$idx
+      work[, wflz := calc_who_z(wt, idx2, dref2, 'wfl_l', 'wfl_m', 'wfl_s',
+                                correct = TRUE)]
    }
 
    # ---- write the results onto `data` ----------------------------------------

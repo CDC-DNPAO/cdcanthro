@@ -1,0 +1,244 @@
+---
+title: "Getting started with cdcanthro"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with cdcanthro}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6,
+                      fig.height = 4, dpi = 72, out.width = "90%")
+library(cdcanthro)
+library(data.table)
+setDTthreads(2)   # CRAN asks vignettes to use at most 2 threads
+```
+
+`cdcanthro` calculates sex- and age-standardized z-scores and percentiles
+for children's weight, height (or length), BMI and head circumference. It
+uses the LMS (lambda-mu-sigma) method with the reference tables of the 2000
+CDC Growth Charts and the 2006 WHO Child Growth Standards.
+
+This vignette works through a typical analysis with `NHanes`, the example
+data in the package. It covers which function to use at which ages, the
+conventions for the input, the extended BMI metrics for children with
+obesity, and how `gradual_z()` removes the jump in z-scores at age 2.
+
+## Which function, at which ages
+
+| Function      | Reference                 | Age argument | Ages with results       |
+|:--------------|:--------------------------|:-------------|:------------------------|
+| `who_z()`     | WHO Child Growth Standards | `agedays` (days)  | 0 to 1826 days (5 y)    |
+| `cdc_z()`     | CDC Growth Charts          | `age` (months)    | 2.0 to < 20 years       |
+| `gradual_z()` | Daymont et al. (2025)      | `agedays` (days)  | 730 to 1826 days (2 to 5 y) |
+
+CDC recommends the WHO standards for children under 2 years and the CDC
+charts from age 2. Between 2 and 5 years both references apply, and
+`gradual_z()` blends them (see below).
+
+Children outside a function's age range stay in the output, with `NA` for
+the metrics that function computes. Each function returns the same class of
+object it was given: a `data.frame`, `data.table` or tibble, with the new
+columns added.
+
+## The input
+
+Each function needs a column named `sex` (or `SEX`). It can be coded 1/2,
+M/F, boy/girl or male/female, in any case; other numeric codes can be given
+with `sex_code`. The other columns are named in the call, quoted or
+unquoted. Naming the arguments, as below, is safer than relying on their
+position.
+
+Units are kg for weight, cm for height, length and head circumference, and
+kg/m^2^ for BMI. If BMI is not supplied, it is calculated from weight and
+height.
+
+```{r data}
+str(NHanes)
+```
+
+`NHanes` holds `r format(nrow(NHanes), big.mark = ",")` children from
+0 to 19 years of age. As in the NHANES releases, `agemos` is age in
+*completed* months: 36 means 36.0 to < 37.0 months. Adding 0.5 places each
+child at the midpoint of the month. `cdc_z()` does this itself, with a
+warning, when every age is a whole number. Give ages as precisely as you have
+them; to convert days to months, divide by 30.4375.
+
+## CDC growth charts: `cdc_z()`
+
+```{r cdc}
+d <- copy(NHanes)
+out <- cdc_z(d, age = agemos, wt = wt, ht = ht, bmi = bmi)
+out[agemos >= 24, .(seqn, sex, agemos, bmi, waz, haz, bmiz, bmip, bmip95)][1:6]
+```
+
+The main results are the z-scores (`waz`, `haz`, `bmiz`) and percentiles
+(`wap`, `hap`, `bmip`). `bmip95` is BMI as a percentage of the 95th
+percentile, and `mod_waz`, `mod_haz` and `mod_bmiz` are the modified
+z-scores that CDC uses to flag extreme values. `?cdc_z` lists every output
+column; `all_vars = TRUE` adds the L, M and S values for BMI and the
+distance-from-median metrics.
+
+### BMI above the 95th percentile
+
+For BMI, `cdc_z()` departs from a plain LMS calculation. At or above the CDC
+95th percentile, `bmiz` and `bmip` are the *extended* z-score and percentile
+of Wei et al. (2020), which model BMI above the 95th percentile as a
+half-normal distribution. The LMS-only values are kept as `orig_bmiz` and
+`orig_bmip`. Below the 95th percentile the two are identical.
+
+```{r obesity}
+obese <- out[bmip >= 95]
+nrow(obese)                                  # BMI >= 95th percentile
+nrow(out[bmip95 >= 120])                     # severe obesity: >= 120% of p95
+obese[, .(lms_max = max(orig_bmiz), extended_max = max(bmiz))]
+```
+
+The LMS z-scores of children with high BMIs are compressed into a narrow
+range, so children with very different BMIs get similar z-scores. The
+extended z-scores spread them out again. The plot shows children aged 10
+years (120 months) and older:
+
+```{r obesity-plot, fig.alt = "Extended versus LMS BMI z-scores for children aged 10 years and older at or above the 95th percentile; the extended values rise much faster at high BMIs. The child with the highest BMI is circled."}
+older <- obese[agemos >= 120]
+plot(older$orig_bmiz, older$bmiz, pch = 16, cex = 0.5,
+     xlab = "LMS BMI z-score (orig_bmiz)",
+     ylab = "Extended BMI z-score (bmiz)",
+     main = "Age >= 120 months, BMI >= 95th percentile")
+abline(0, 1, lty = 2)
+top <- older[which.max(bmiz)]          # the child with the highest BMI
+points(top$orig_bmiz, top$bmiz, cex = 1.6)
+```
+
+The circled point is a `r if (top$sex == 2) "girl" else "boy"` aged
+`r sprintf("%.1f", (top$agemos + 0.5) / 12)` years who weighs
+`r sprintf("%.1f", top$wt)` kg and is `r sprintf("%.1f", top$ht)` cm tall.
+Her BMI of `r sprintf("%.1f", top$bmi)` is the highest in `NHanes` and
+`r round(top$bmip95)`% of the 95th percentile for her sex and age. Her LMS BMI
+z-score is only `r sprintf("%.2f", top$orig_bmiz)`, lower than those of
+`r sum(older$orig_bmiz > top$orig_bmiz)` children with BMIs of
+`r sprintf("%.0f", min(older[orig_bmiz > top$orig_bmiz]$bmi))` to
+`r sprintf("%.0f", max(older[orig_bmiz > top$orig_bmiz]$bmi))`; her extended BMI
+z-score is `r sprintf("%.2f", top$bmiz)`.
+
+Hales et al. (2022) compare the extended BMI z-score with `bmip95` and other
+metrics for monitoring children with very high BMIs.
+
+## WHO growth standards: `who_z()`
+
+`who_z()` takes age in completed days. `lenhei` is recumbent length through
+730 days and standing height after that, as in the WHO standards.
+
+```{r who}
+d[, lenhei := fifelse(agedays <= 730, length, ht)]
+young <- who_z(d[agedays <= 1826], agedays = agedays, wt = wt,
+               lenhei = lenhei, headc = headc)
+young[, .(seqn, agedays, who_waz, who_lhaz, who_bmiz, who_wflz, who_headcz)][1:6]
+```
+
+The WHO z-scores are prefixed `who_`. Each has a flag, prefixed `f`, that is
+1 when the z-score is outside the cutoffs of the WHO `anthro` package. For
+weight-for-age, weight-for-length and BMI-for-age, z-scores beyond +/-3 are
+computed with the WHO's adjustment, as in `anthro`.
+
+```{r who-flags}
+young[, lapply(.SD, sum, na.rm = TRUE), .SDcols = patterns("^f")]
+```
+
+## The jump at age 2, and `gradual_z()`
+
+Switching from the WHO standards to the CDC charts on a child's second
+birthday can move a child's z-score abruptly. A girl weighing 9.9 kg is
+used as an example:
+
+```{r jump}
+girl <- data.table(sex = 2L, agedays = c(729L, 731L), wt = 9.9)
+girl[, agemos := agedays / 30.4375]
+girl <- cdc_z(who_z(girl, agedays = agedays, wt = wt), age = agemos, wt = wt)
+girl[, .(agedays, who_waz, who_pct = 100 * pnorm(who_waz), waz, cdc_pct = wap)]
+```
+
+Under the WHO standards she is at about the 11th percentile on the day
+before her second birthday; two days later, under the CDC charts, she is at
+about the 2nd percentile, with no change in weight.
+
+`gradual_z()` (Daymont et al. 2025) removes this jump. Between 730 and 1826
+days it returns a weighted average of the WHO and CDC z-scores, with weights
+that change linearly with age, so the result equals the WHO z-score at 2
+years and the CDC z-score at 5 years. Run `who_z()` and `cdc_z()` on the same
+rows first; their output column names are the defaults of `gradual_z()`, so
+only the data are needed:
+
+```{r gradual}
+both <- suppressWarnings(  # the same "ages are integers" warning as above
+  cdc_z(young, age = agemos, wt = wt, ht = ht))
+g <- gradual_z(both)
+g[agedays > 730, .(agedays, who_bmiz, bmiz, grad_bmiz)][1:6]
+```
+
+Among the 2- to 5-year-olds in `NHanes`, the mean WHO BMI z-score is well
+above the mean CDC BMI z-score. The gradual z-score starts at the WHO value
+and moves to the CDC value by age 5:
+
+```{r gradual-plot, fig.alt = "Mean WHO, CDC and gradual BMI z-scores by age from 2 to 5 years; the gradual value moves from the WHO line toward the CDC line."}
+g2 <- g[agedays >= 730 & agedays < 1826 & !is.na(grad_bmiz)]
+g2[, age_y := 2 + 0.25 * ((agedays - 730) %/% 91.3125)]  # 3-month groups
+m <- g2[, .(who = mean(who_bmiz), cdc = mean(bmiz), grad = mean(grad_bmiz)),
+        keyby = age_y]
+matplot(m$age_y + 0.125, m[, .(who, cdc, grad)], type = "b",
+        pch = c(1, 2, 16), lty = c(2, 2, 1), col = 1, ylim = c(0, 1.1),
+        xlab = "Age (years)", ylab = "Mean BMI z-score")
+legend("top", c("WHO", "CDC", "Gradual"), pch = c(1, 2, 16),
+       lty = c(2, 2, 1), horiz = TRUE, bty = "n")
+```
+
+`gradual_z()` blends the extended CDC BMI z-score (`bmiz`); to blend the
+LMS-only value instead, use `cdcbmiz = orig_bmiz`.
+
+## Agreement with the CDC SAS program
+
+`cdc_z()` reproduces the results of the CDC SAS program for the growth
+charts. The package tests compare the two for 10,000 children. Weight and
+BMI z-scores and percentiles agree to within 1e-6.
+
+Height z-scores can differ slightly at a few ages. When the Box-Cox power
+`L` is close to 0, the LMS equation is replaced by its limit,
+log(X/M)/S. The SAS program does this when |L| < 0.01; `cdc_z()` does it
+only when |L| < 1e-6. For height, |L| is between these values at about
+32 and 40 months for boys and 57--58 and 102--103 months for girls; there,
+`haz` differs from the SAS value by at most 0.0014 and `hap` by at most
+0.006 percentile points in the test data. `L` for weight and BMI is never
+near 0.
+
+## Large datasets
+
+All three functions are written with `data.table` and are fast on very
+large datasets. Both `cdc_z()` and `who_z()` compute the LMS formula in
+compiled code that can use several threads, and `cdc_z()` also converts
+z-scores to percentiles in compiled code. (`who_z()` returns z-scores only.)
+The number of threads follows `data.table::getDTthreads()` and can be
+changed with `data.table::setDTthreads()`. Results are the same for any number of
+threads. The README describes how multithreading is set up on each
+platform. On an M6 Mac Mini using 8 threads, `cdc_z()` processes a
+27-million-row dataset in about 3 seconds.
+
+## References
+
+* Daymont C, Hwang W, Paul IM, Shur N, Freedman DS. Creation and evaluation
+  of new growth charts with a gradual transition from WHO to CDC values.
+  *Pediatrics* 2025;156(3):e2025070697. doi:10.1542/peds.2025-070697
+* Hales CM, Freedman DS, Akinbami L, Wei R, Ogden CL. Evaluation of
+  alternative body mass index (BMI) metrics to monitor weight status in
+  children and adolescents with extremely high BMI using CDC BMI-for-age
+  growth charts. *Vital Health Stat 2* 2022;(197):1-42.
+  https://stacks.cdc.gov/view/cdc/121711
+* Kuczmarski RJ, Ogden CL, Guo SS, et al. 2000 CDC Growth Charts for the
+  United States: methods and development. *Vital Health Stat 11*
+  2002;(246):1-190.
+* Wei R, Ogden CL, Parsons VL, Freedman DS, Hales CM. A method for
+  calculating BMI z-scores and percentiles above the 95th percentile of the
+  CDC growth charts. *Ann Hum Biol* 2020;47(6):514-521.
+  doi:10.1080/03014460.2020.1808065
+* World Health Organization. WHO Child Growth Standards: Methods and
+  Development. Geneva: WHO; 2006.

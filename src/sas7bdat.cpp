@@ -1,0 +1,575 @@
+// Compiled code for fread_sas() (R/read_sas7bdat.R): reading pages of a
+// SAS7BDAT file, and decoding the rows on them.
+//
+// R reads the file header and the variable metadata, and works out for each
+// page that holds rows where its rows start and how many there are. These
+// routines do the bulk work:
+//
+//   C_sas7bdat_pread    reads a block of whole pages from the file into a raw
+//                       vector, several threads reading separate parts of it
+//                       (macOS and Linux; on Windows R's readBin() is used).
+//   C_sas7bdat_decode   decodes the selected variables from every row of a
+//                       block of pages: numeric variables and character
+//                       variables read as factors in parallel, then other
+//                       character variables on R's main thread.
+//   C_sas7bdat_levels   makes the strings for a factor's distinct values.
+//   C_sas7bdat_recode   renumbers factor codes once the levels are sorted.
+//
+// ---- C_sas7bdat_decode ------------------------------------------------------
+//
+// Arguments (types are checked; R/read_sas7bdat.R coerces them):
+//   pages       raw: a batch of whole pages, back to back
+//   page_size   double: bytes per page
+//   page_idx    integer: 0-based index (within `pages`) of each page with rows
+//   row_start   integer: byte offset of the first row on that page
+//   row_count   integer: number of rows on that page
+//   keep        NULL, or logical with one value per row (FALSE = deleted row)
+//   row_len     double: bytes per row
+//   col_offset  integer: byte offset of each variable within a row
+//   col_width   integer: bytes per value (numeric: 1 to 8)
+//   col_numeric logical: TRUE for numeric, FALSE for character variables
+//   big_endian  logical: byte order of the file
+//   max_rows    double: stop after this many rows (Inf for all)
+//   out         list, one vector per variable, made by R for the whole
+//               result; rows are written into it. Double for a numeric
+//               variable; for a character variable either character, or
+//               integer to read it as factor codes (see Factors)
+//   out_start   double: number of rows already filled in `out`
+//   nthreads    integer: OpenMP threads for numeric variables and factors
+//   lev         list, one element per variable: for a factor, a raw vector
+//               with room for fmax distinct values of col_width bytes
+//   nlev        integer, one per variable: distinct values found so far
+//   fmax        integer: most distinct values a factor may have
+//
+// Returns the number of rows written (a double).
+//
+// `out` is filled in place, so the batches need not be copied into the
+// result afterwards. This is safe only because R creates these vectors
+// for this purpose and nothing else refers to them; the routine checks that
+// each one has the expected type and length and is not shared (MAYBE_SHARED)
+// before writing anything.
+//
+// Numbers: SAS stores IEEE doubles in the file's byte order, possibly
+// truncated to fewer than 8 bytes (the low-order bytes are dropped). The
+// bytes are assembled into a 64-bit integer, most significant first, and
+// shifted back into place, so the result does not depend on the byte order
+// of the machine. Every NaN (SAS's missing values, including .A to .Z) is
+// returned as NA.
+//
+// Text: trailing blanks and NUL bytes are removed and any other NUL byte
+// becomes a blank (an R string cannot hold NUL). Strings that are pure ASCII
+// are made as ordinary strings; any other string is marked as "bytes" and
+// R converts it from the file's encoding to UTF-8 with iconv() afterwards.
+//
+// Factors: a character variable whose vector in `out` is integer is read as
+// codes, numbered in order of first appearance, without making any strings.
+// Its distinct values are kept as raw bytes in lev[[j]] and counted in
+// nlev[j]; both are updated in place, so they carry over between batches.
+// If a value would be number fmax + 1, the variable is not a factor after
+// all: nlev[j] is set to -1, out[[j]] is replaced by a character vector, the
+// rows already read are filled in from their codes, and this and later
+// batches are decoded as text. No part of the file is read twice.
+//
+// Threads: before any decoding, a single pass works out where each page's
+// rows go in the output (allowing for deleted rows and max_rows). Each page
+// is then decoded by one thread into its own, separate part of the output,
+// so threads never write to the same place and the result is identical for
+// any number of threads. For factors, each thread instead takes whole
+// variables, so no two threads share a table of values. Other character
+// variables are not decoded in parallel:
+// R strings must be made on R's main thread (R's string table is not
+// thread-safe), so character variables follow in a second, serial pass.
+//
+// Safety: nothing passed in is trusted. Before any byte is read, every page
+// index, every block of rows and every variable (offset + width) is checked to
+// lie inside `pages`, using 64-bit arithmetic so that a corrupt value cannot
+// overflow and slip past a check. A failed check is an R error, and all the
+// checks come before the parallel loop, which calls no R functions at all
+// (R's error functions must not be called from an OpenMP thread). The loops
+// read only bytes inside the ranges that were checked.
+//
+// No C++ objects with destructors are created, so an R error (which jumps
+// out of a function) cannot skip any clean-up.
+
+#include <cstring>
+#include <cstdint>
+#include <cerrno>
+#define R_NO_REMAP
+#include <R.h>
+#include <Rinternals.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/types.h>
+#endif
+
+// A numeric value of width w (1 to 8) starting at b.
+static inline double sas_number(const unsigned char *b, int w, bool big) {
+  uint64_t u = 0;
+  if (big) {
+    for (int t = 0; t < w; t++) u = (u << 8) | b[t];
+  } else {
+    for (int t = w - 1; t >= 0; t--) u = (u << 8) | b[t];
+  }
+  if (w < 8) u <<= 8 * (8 - w);
+  double d;
+  std::memcpy(&d, &u, sizeof d);
+  return ISNAN(d) ? NA_REAL : d;
+}
+
+static bool host_little_endian(void) {
+  const uint16_t one = 1;
+  unsigned char c;
+  std::memcpy(&c, &one, 1);
+  return c == 1;
+}
+
+static double scalar_real(SEXP x, const char *name) {
+  if (TYPEOF(x) != REALSXP || XLENGTH(x) != 1)
+    Rf_error("internal error: '%s' must be a single double", name);
+  return REAL(x)[0];
+}
+
+static void check_int(SEXP x, R_xlen_t n, const char *name) {
+  if (TYPEOF(x) != INTSXP || XLENGTH(x) != n)
+    Rf_error("internal error: '%s' must be an integer vector of length %lld",
+             name, (long long) n);
+}
+
+static int get_threads(SEXP nthreads) {
+  int nth = Rf_asInteger(nthreads);
+  return (nth == NA_INTEGER || nth < 1) ? 1 : nth;
+}
+
+// Hash of the w bytes at b (used to look up a value among a factor's levels).
+static inline uint64_t field_hash(const unsigned char *b, int w) {
+  uint64_t h = 1469598103934665603ULL, u;
+  int t = 0;
+  for (; t + 8 <= w; t += 8) {
+    std::memcpy(&u, b + t, 8);
+    h = (h ^ u) * 0x9E3779B97F4A7C15ULL; h ^= h >> 32;
+  }
+  if (t < w) {
+    u = 0; std::memcpy(&u, b + t, (size_t) (w - t));
+    h = (h ^ u) * 0x9E3779B97F4A7C15ULL; h ^= h >> 32;
+  }
+  return h;
+}
+
+// One text field as an R string: see Text, above. buf must hold w bytes.
+static SEXP field_string(const unsigned char *b, int w, char *buf) {
+  int len = w;
+  while (len > 0 && (b[len - 1] == ' ' || b[len - 1] == 0)) len--;
+  const char *s = (const char *) b;
+  if (len > 0 && std::memchr(s, 0, (size_t) len) != NULL) {
+    for (int t = 0; t < len; t++) buf[t] = s[t] ? s[t] : ' ';
+    s = buf;
+  }
+  bool ascii = true;
+  for (int t = 0; t < len; t++)
+    if (b[t] > 127) { ascii = false; break; }
+  return Rf_mkCharLenCE(s, len, ascii ? CE_NATIVE : CE_BYTES);
+}
+
+// Strings for the distinct raw fields in lev (n of them, w bytes each).
+extern "C" SEXP C_sas7bdat_levels(SEXP lev, SEXP n_, SEXP w_) {
+  const int n = Rf_asInteger(n_), w = Rf_asInteger(w_);
+  if (TYPEOF(lev) != RAWSXP || n == NA_INTEGER || w == NA_INTEGER || n < 0 || w < 1 || (int64_t) n * w > (int64_t) XLENGTH(lev))
+    Rf_error("internal error: invalid level table");
+  char *buf = (char *) R_alloc((size_t) w + 1, 1);
+  SEXP a = PROTECT(Rf_allocVector(STRSXP, n));
+  for (int i = 0; i < n; i++)
+    SET_STRING_ELT(a, i, field_string(RAW(lev) + (int64_t) i * w, w, buf));
+  UNPROTECT(1);
+  return a;
+}
+
+// codes <- map[codes], in place, one thread per column. maps[[j]] is NULL
+// for columns that are not factors.
+extern "C" SEXP C_sas7bdat_recode(SEXP cols, SEXP maps, SEXP nthreads) {
+  const int nth = get_threads(nthreads);
+  if (TYPEOF(cols) != VECSXP || TYPEOF(maps) != VECSXP ||
+      XLENGTH(maps) != XLENGTH(cols))
+    Rf_error("internal error: invalid recode arguments");
+  const R_xlen_t nc = XLENGTH(cols);
+  int **x = (int **) R_alloc((size_t) nc + 1, sizeof(int *));
+  const int **mp = (const int **) R_alloc((size_t) nc + 1, sizeof(int *));
+  R_xlen_t *n = (R_xlen_t *) R_alloc((size_t) nc + 1, sizeof(R_xlen_t));
+  int *nm = (int *) R_alloc((size_t) nc + 1, sizeof(int));
+  for (R_xlen_t j = 0; j < nc; j++) {
+    SEXP m = VECTOR_ELT(maps, j), c = VECTOR_ELT(cols, j);
+    x[j] = NULL; mp[j] = NULL; n[j] = 0; nm[j] = 0;
+    if (Rf_isNull(m)) continue;
+    if (TYPEOF(m) != INTSXP || TYPEOF(c) != INTSXP || MAYBE_SHARED(c))
+      Rf_error("internal error: invalid recode column");
+    x[j] = INTEGER(c); mp[j] = INTEGER(m); n[j] = XLENGTH(c); nm[j] = (int) XLENGTH(m);
+  }
+  int bad = 0;
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(nth) schedule(dynamic) reduction(|:bad) if (nth > 1)
+#endif
+  for (R_xlen_t j = 0; j < nc; j++) {
+    if (!x[j]) continue;
+    for (R_xlen_t i = 0; i < n[j]; i++) {
+      const int c = x[j][i];
+      if (c < 1 || c > nm[j]) { bad = 1; break; }
+      x[j][i] = mp[j][c - 1];
+    }
+  }
+  if (bad) Rf_error("internal error: factor code out of range");
+  return R_NilValue;
+}
+
+extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
+                                  SEXP row_start, SEXP row_count, SEXP keep,
+                                  SEXP row_len, SEXP col_offset,
+                                  SEXP col_width, SEXP col_numeric,
+                                  SEXP big_endian, SEXP max_rows,
+                                  SEXP out, SEXP out_start, SEXP nthreads,
+                                  SEXP lev, SEXP nlev, SEXP fmax) {
+  // ---- argument types --------------------------------------------------
+  if (TYPEOF(pages) != RAWSXP)
+    Rf_error("internal error: 'pages' must be a raw vector");
+  const int64_t nbytes = (int64_t) XLENGTH(pages);
+  const double ps_d = scalar_real(page_size, "page_size");
+  const double rl_d = scalar_real(row_len, "row_len");
+  const double mx_d = scalar_real(max_rows, "max_rows");
+  if (!(ps_d >= 1 && ps_d <= 1073741824.0) || ps_d != (double) (int64_t) ps_d)
+    Rf_error("invalid page size");
+  if (!(rl_d >= 1 && rl_d <= ps_d) || rl_d != (double) (int64_t) rl_d)
+    Rf_error("invalid row length");
+  if (ISNAN(mx_d) || mx_d < 0) Rf_error("invalid max_rows");
+  const double os_d = scalar_real(out_start, "out_start");
+  if (!(os_d >= 0) || os_d != (double) (int64_t) os_d)
+    Rf_error("internal error: invalid out_start");
+  const int64_t start = (int64_t) os_d;
+  const int64_t ps = (int64_t) ps_d, rl = (int64_t) rl_d;
+  const int nth = get_threads(nthreads);
+
+  const R_xlen_t npg = XLENGTH(page_idx);
+  check_int(page_idx, npg, "page_idx");
+  check_int(row_start, npg, "row_start");
+  check_int(row_count, npg, "row_count");
+  const R_xlen_t ncol = XLENGTH(col_offset);
+  check_int(col_offset, ncol, "col_offset");
+  check_int(col_width, ncol, "col_width");
+  if (TYPEOF(col_numeric) != LGLSXP || XLENGTH(col_numeric) != ncol)
+    Rf_error("internal error: 'col_numeric' must be logical, one per variable");
+  if (TYPEOF(big_endian) != LGLSXP || XLENGTH(big_endian) != 1 ||
+      LOGICAL(big_endian)[0] == NA_LOGICAL)
+    Rf_error("internal error: 'big_endian' must be TRUE or FALSE");
+  const bool big = LOGICAL(big_endian)[0];
+
+  const int *pidx = INTEGER(page_idx), *pst = INTEGER(row_start),
+            *pcnt = INTEGER(row_count), *coff = INTEGER(col_offset),
+            *cwid = INTEGER(col_width), *cnum = LOGICAL(col_numeric);
+
+  // ---- every variable must lie inside a row -----------------------------
+  int max_chr = 0;
+  for (R_xlen_t j = 0; j < ncol; j++) {
+    if (coff[j] == NA_INTEGER || cwid[j] == NA_INTEGER || cnum[j] == NA_LOGICAL)
+      Rf_error("corrupt file: missing variable offset, width or type");
+    if (coff[j] < 0 || cwid[j] < 1 || (int64_t) coff[j] + cwid[j] > rl)
+      Rf_error("corrupt file: variable %lld (offset %d, width %d) does not fit "
+               "in a row of %lld bytes", (long long) j + 1, coff[j], cwid[j],
+               (long long) rl);
+    if (cnum[j] && cwid[j] > 8)
+      Rf_error("corrupt file: numeric variable %lld has width %d (maximum 8)",
+               (long long) j + 1, cwid[j]);
+    if (!cnum[j] && cwid[j] > max_chr) max_chr = cwid[j];
+  }
+
+  // ---- every block of rows must lie inside its page and the raw vector --
+  int64_t total = 0;
+  for (R_xlen_t p = 0; p < npg; p++) {
+    if (pidx[p] == NA_INTEGER || pst[p] == NA_INTEGER || pcnt[p] == NA_INTEGER ||
+        pidx[p] < 0 || pst[p] < 0 || pcnt[p] < 0)
+      Rf_error("corrupt file: invalid page layout");
+    if (((int64_t) pidx[p] + 1) * ps > nbytes)
+      Rf_error("internal error: page %d is not in this batch", pidx[p]);
+    if ((int64_t) pst[p] + (int64_t) pcnt[p] * rl > ps)
+      Rf_error("corrupt file: %d rows of %lld bytes from byte %d do not fit "
+               "in a page of %lld bytes", pcnt[p], (long long) rl, pst[p],
+               (long long) ps);
+    total += pcnt[p];
+  }
+
+  const int *pkeep = NULL;
+  if (!Rf_isNull(keep)) {
+    if (TYPEOF(keep) != LGLSXP || (int64_t) XLENGTH(keep) != total)
+      Rf_error("internal error: 'keep' must be logical, one value per row");
+    pkeep = LOGICAL(keep);
+  }
+
+  // ---- where each page's rows go ----------------------------------------
+  // first_row[p]: rows (deleted ones included) on the pages before page p,
+  // i.e. page p's first entry in `keep`; first_out[p]: kept rows before
+  // page p, i.e. where page p's first kept row goes in the output.
+  int64_t *first_row = (int64_t *) R_alloc((size_t) npg + 1, sizeof(int64_t));
+  int64_t *first_out = (int64_t *) R_alloc((size_t) npg + 1, sizeof(int64_t));
+  int64_t kept = 0, seen = 0;
+  for (R_xlen_t p = 0; p < npg; p++) {
+    first_row[p] = seen;
+    first_out[p] = kept;
+    if (pkeep) {
+      for (int i = 0; i < pcnt[p]; i++) {
+        const int kv = pkeep[seen + i];
+        if (kv == NA_LOGICAL) Rf_error("internal error: NA in 'keep'");
+        if (kv) kept++;
+      }
+    } else {
+      kept += pcnt[p];
+    }
+    seen += pcnt[p];
+  }
+  const int64_t n_out = (mx_d < (double) kept) ? (int64_t) mx_d : kept;
+
+  // ---- output: R's vectors, filled from row `start` ----------------------
+  // num[] and chr[] point to the vectors in `out` (which R keeps alive).
+  if (TYPEOF(out) != VECSXP || XLENGTH(out) != ncol)
+    Rf_error("internal error: 'out' must be a list with one vector per variable");
+  double **num = (double **) R_alloc((size_t) ncol + 1, sizeof(double *));
+  SEXP *chr = (SEXP *) R_alloc((size_t) ncol + 1, sizeof(SEXP));
+  int *numj = (int *) R_alloc((size_t) ncol + 1, sizeof(int));
+  int *chrj = (int *) R_alloc((size_t) ncol + 1, sizeof(int));
+  int n_num = 0, n_chr = 0, n_fac = 0;
+  int *facj = (int *) R_alloc((size_t) ncol + 1, sizeof(int));
+  int **fac = (int **) R_alloc((size_t) ncol + 1, sizeof(int *));
+  unsigned char **levb = (unsigned char **) R_alloc((size_t) ncol + 1, sizeof(unsigned char *));
+  int **slot = (int **) R_alloc((size_t) ncol + 1, sizeof(int *));
+  const int maxl = Rf_asInteger(fmax);
+  if (maxl == NA_INTEGER || maxl < 0 || maxl > 10000 || TYPEOF(lev) != VECSXP ||
+      XLENGTH(lev) != ncol || TYPEOF(nlev) != INTSXP || XLENGTH(nlev) != ncol)
+    Rf_error("internal error: invalid factor arguments");
+  int *pnl = INTEGER(nlev);
+  int nslot = 16;
+  while (nslot < 4 * maxl) nslot *= 2;
+  for (R_xlen_t j = 0; j < ncol; j++) {
+    SEXP col = VECTOR_ELT(out, j);
+    const bool isf = !cnum[j] && TYPEOF(col) == INTSXP;
+    if ((TYPEOF(col) != (cnum[j] ? REALSXP : STRSXP) && !isf) ||
+        (int64_t) XLENGTH(col) < start + n_out || MAYBE_SHARED(col))
+      Rf_error("internal error: output vector %lld has the wrong type or "
+               "length, or is shared", (long long) j + 1);
+    num[j] = cnum[j] ? REAL(col) : NULL;
+    chr[j] = col;
+    if (isf) {
+      SEXP L = VECTOR_ELT(lev, j);
+      if (TYPEOF(L) != RAWSXP || (int64_t) XLENGTH(L) < (int64_t) maxl * cwid[j] ||
+          pnl[j] < 0 || pnl[j] > maxl)
+        Rf_error("internal error: invalid level table");
+      fac[j] = INTEGER(col);
+      levb[j] = RAW(L);
+      slot[j] = (int *) R_alloc((size_t) nslot, sizeof(int));
+      std::memset(slot[j], 0, (size_t) nslot * sizeof(int));
+      for (int l = 0; l < pnl[j]; l++) {
+        int q = (int) (field_hash(levb[j] + (int64_t) l * cwid[j], cwid[j]) & (uint64_t) (nslot - 1));
+        while (slot[j][q]) q = (q + 1) & (nslot - 1);
+        slot[j][q] = l + 1;
+      }
+      facj[n_fac++] = (int) j;
+    } else if (cnum[j]) numj[n_num++] = (int) j; else chrj[n_chr++] = (int) j;
+  }
+  // Scratch space for a string with an embedded NUL. R_alloc() memory is
+  // freed by R, also when an error jumps out of this function.
+  char *buf = (char *) R_alloc((size_t) max_chr + 1, 1);
+
+  const bool native = big != host_little_endian();  // file order == machine
+  const unsigned char *base = RAW(pages);
+
+  // ---- numeric variables: pages in parallel ------------------------------
+  // No R API calls inside this loop. Each page writes only its own output
+  // rows first_out[p] .. first_out[p + 1] - 1 (and none at or past n_out).
+  if (n_num > 0) {
+#ifdef _OPENMP
+    #pragma omp parallel for num_threads(nth) schedule(static) if (n_out > 10000 && nth > 1)
+#endif
+    for (R_xlen_t p = 0; p < npg; p++) {
+      int64_t k = first_out[p], row = first_row[p];
+      const unsigned char *r = base + (int64_t) pidx[p] * ps + pst[p];
+      for (int i = 0; i < pcnt[p] && k < n_out; i++, row++, r += rl) {
+        if (pkeep && !pkeep[row]) continue;
+        for (int c = 0; c < n_num; c++) {
+          const int j = numj[c];
+          const unsigned char *b = r + coff[j];
+          double d;
+          if (cwid[j] == 8 && native) {
+            std::memcpy(&d, b, 8);
+            if (ISNAN(d)) d = NA_REAL;
+          } else {
+            d = sas_number(b, cwid[j], big);
+          }
+          num[j][start + k] = d;
+        }
+        k++;
+      }
+    }
+  }
+
+  // ---- text as factor codes: each thread takes a block of variables ------
+  // Codes are in order of first appearance; pnl[j] = -1 marks a variable
+  // found to have more than maxl distinct values.
+  if (n_fac > 0) {
+    const int nt = nth < n_fac ? nth : n_fac;
+#ifdef _OPENMP
+    #pragma omp parallel for num_threads(nt) schedule(static) if (n_out > 10000 && nt > 1)
+#endif
+    for (int t = 0; t < nt; t++) {
+      const int c0 = (int) ((int64_t) n_fac * t / nt), c1 = (int) ((int64_t) n_fac * (t + 1) / nt);
+      for (R_xlen_t p = 0; p < npg; p++) {
+        for (int c = c0; c < c1; c++) {
+          const int j = facj[c], w = cwid[j];
+          if (pnl[j] < 0) continue;
+          int64_t k = first_out[p], row = first_row[p];
+          const unsigned char *b = base + (int64_t) pidx[p] * ps + pst[p] + coff[j];
+          int *sl = slot[j], *o = fac[j] + start;
+          unsigned char *lb = levb[j];
+          for (int i = 0; i < pcnt[p] && k < n_out; i++, row++, b += rl) {
+            if (pkeep && !pkeep[row]) continue;
+            int q = (int) (field_hash(b, w) & (uint64_t) (nslot - 1));
+            while (sl[q] && std::memcmp(lb + (int64_t) (sl[q] - 1) * w, b, (size_t) w) != 0)
+              q = (q + 1) & (nslot - 1);
+            if (!sl[q]) {
+              if (pnl[j] == maxl) { pnl[j] = -1; break; }
+              std::memcpy(lb + (int64_t) pnl[j] * w, b, (size_t) w);
+              sl[q] = ++pnl[j];
+            }
+            o[k++] = sl[q];
+          }
+        }
+      }
+    }
+    // Too many values: turn the rows already read into strings, and let the
+    // character pass below decode this batch.
+    for (int c = 0; c < n_fac; c++) {
+      const int j = facj[c], w = cwid[j];
+      if (pnl[j] >= 0) continue;
+      SEXP ls = PROTECT(Rf_allocVector(STRSXP, maxl));
+      if (start > 0) for (int l = 0; l < maxl; l++)
+        SET_STRING_ELT(ls, l, field_string(levb[j] + (int64_t) l * w, w, buf));
+      SEXP x = PROTECT(Rf_allocVector(STRSXP, XLENGTH(VECTOR_ELT(out, j))));
+      for (int64_t i = 0; i < start; i++) {
+        const int cd = fac[j][i];
+        if (cd < 1 || cd > maxl) Rf_error("internal error: factor code out of range");
+        SET_STRING_ELT(x, (R_xlen_t) i, STRING_ELT(ls, cd - 1));
+      }
+      SET_VECTOR_ELT(out, j, x);
+      UNPROTECT(2);
+      chr[j] = x;
+      chrj[n_chr++] = j;
+    }
+  }
+
+  // ---- character variables: serial, on R's main thread -------------------
+  if (n_chr > 0) {
+    for (R_xlen_t p = 0; p < npg; p++) {
+      int64_t k = first_out[p], row = first_row[p];
+      const unsigned char *r = base + (int64_t) pidx[p] * ps + pst[p];
+      for (int i = 0; i < pcnt[p] && k < n_out; i++, row++, r += rl) {
+        if (pkeep && !pkeep[row]) continue;
+        for (int c = 0; c < n_chr; c++) {
+          const int j = chrj[c];
+          const unsigned char *b = r + coff[j];
+          SET_STRING_ELT(chr[j], (R_xlen_t) (start + k),
+                         field_string(b, cwid[j], buf));
+        }
+        k++;
+      }
+    }
+  }
+
+  return Rf_ScalarReal((double) n_out);
+}
+
+// ---- C_sas7bdat_pread ---------------------------------------------------------
+//
+// Reads `nbytes` bytes from `path`, starting at byte `offset`, into a new raw
+// vector. With nthreads > 1 and at least 8 MB to read, the block is split
+// into equal parts and each thread reads one part with pread(), which reads
+// at a given position without moving a shared file position, so the threads
+// do not interfere. A file that ends before offset + nbytes is an error
+// ("it ends in the middle of a page"), never a partly filled vector.
+//
+// Arguments: path (character, an absolute path from normalizePath()),
+// offset and nbytes (doubles, whole numbers >= 0), nthreads (integer).
+//
+// No R API calls inside the parallel loop; errors are recorded there and
+// reported after it. Each pread() asks for at most 1 GB, because macOS
+// refuses single reads of 2 GB or more. Not compiled on Windows, which has
+// no pread(); there R/read_sas7bdat.R reads with readBin().
+
+extern "C" SEXP C_sas7bdat_pread(SEXP path, SEXP offset, SEXP nbytes,
+                                 SEXP nthreads) {
+#ifdef _WIN32
+  (void) path; (void) offset; (void) nbytes; (void) nthreads;
+  Rf_error("internal error: C_sas7bdat_pread is not available on Windows");
+  return R_NilValue;
+#else
+  if (TYPEOF(path) != STRSXP || XLENGTH(path) != 1 ||
+      STRING_ELT(path, 0) == NA_STRING)
+    Rf_error("internal error: 'path' must be a single file name");
+  const double off_d = scalar_real(offset, "offset");
+  const double n_d = scalar_real(nbytes, "nbytes");
+  if (!(off_d >= 0 && off_d <= 4.5e15) || off_d != (double) (int64_t) off_d)
+    Rf_error("internal error: invalid offset");
+  if (!(n_d >= 0 && n_d <= 4.5e15) || n_d != (double) (int64_t) n_d ||
+      n_d > (double) R_XLEN_T_MAX)
+    Rf_error("internal error: invalid number of bytes");
+  if (sizeof(off_t) < 8 && off_d + n_d > 2147483647.0)
+    Rf_error("files over 2 GB cannot be read on this system");
+  const int64_t off = (int64_t) off_d, n = (int64_t) n_d;
+
+  const char *fn = R_ExpandFileName(Rf_translateChar(STRING_ELT(path, 0)));
+  SEXP ans = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) n));
+  unsigned char *b = RAW(ans);
+  const int fd = open(fn, O_RDONLY);
+  if (fd < 0) {
+    UNPROTECT(1);
+    Rf_error("cannot open '%s'", fn);
+  }
+
+  // Threads: one per 8 MB, at most nthreads.
+  const int64_t per_thread = (int64_t) 1 << 23;
+  int64_t nt64 = n / per_thread;
+  const int nth = get_threads(nthreads);
+  if (nt64 > nth) nt64 = nth;
+  if (nt64 < 1) nt64 = 1;
+  const int nt = (int) nt64;
+  const int64_t max_call = (int64_t) 1 << 30;     // at most 1 GB per pread()
+  int status = 0;                                // 1: read error; 2: end of file
+
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(nt) schedule(static) if (nt > 1)
+#endif
+  for (int t = 0; t < nt; t++) {
+    int64_t a = n * t / nt;
+    const int64_t z = n * (t + 1) / nt;
+    while (a < z) {
+      const int64_t want = (z - a < max_call) ? z - a : max_call;
+      const ssize_t got = pread(fd, b + a, (size_t) want, (off_t) (off + a));
+      if (got < 0) {
+        if (errno == EINTR) continue;
+#ifdef _OPENMP
+        #pragma omp atomic write
+#endif
+        status = 1;
+        break;
+      }
+      if (got == 0) {
+#ifdef _OPENMP
+        #pragma omp atomic write
+#endif
+        status = 2;
+        break;
+      }
+      a += got;
+    }
+  }
+
+  close(fd);
+  UNPROTECT(1);
+  if (status == 2) Rf_error("corrupt file: it ends in the middle of a page");
+  if (status == 1) Rf_error("error reading '%s'", fn);
+  return ans;
+#endif
+}

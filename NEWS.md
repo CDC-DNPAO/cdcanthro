@@ -1,5 +1,23 @@
 # cdcanthro 0.7.5 -----
 
+* New fread_sas() ("fast read SAS") reads SAS data files (.sas7bdat) into a
+  data.table, decoding whole pages of rows at once in compiled C++. The file
+  is read and numeric variables are decoded by several threads (nthreads,
+  which follows data.table's thread setting; the result does not depend on
+  it). For numeric data it is many times faster than haven::read_sas() (on a
+  2-million-row file with 9 numeric variables, about 14 times faster with one
+  thread and 21 times with two). It reads uncompressed files from any platform
+  (32- and 64-bit, either byte order), converts date, datetime and time
+  formats as haven does, and keeps variable labels. Variable names that are
+  not syntactic in R get a leading ".": names starting with "_" (_TYPE_
+  becomes ._TYPE_) and R's reserved words (if becomes .if). With factor_max =
+  100, for example, character variables with 100 or fewer distinct values are
+  returned as factors, which is much faster than reading them as character;
+  the default (0) returns no factors. Compressed files are recognized and, if
+  haven is installed, read with haven::read_sas(). Every value taken from the
+  file is checked before use, so a damaged file gives an error, not a crash.
+  New sas7bdat_vars() lists a file's variables without reading the data. haven
+  is a new suggested package.
 * cdc_z() now includes a child aged 730 days (2.0 years). With age in months
   = days / 30.4375, this child is 23.98 months old, just under the 24-month
   lower limit of the CDC charts, and previously got NA. The age is used as
@@ -7,12 +25,19 @@
   23.98 months. For gradual_z(), the CDC weight in the blend (weighted average)
   is 0 at 730 days, so this child's gradual z-score equals the WHO z-score.
 * cdc_z() now uses the log form of the LMS equation, log(X/M)/S, only when
-  |L| < 1e-4; previously it used |L| < 0.01, as in the CDC SAS program. Only
+  |L| < 1e-6; previously it used |L| < 0.01, as in the CDC SAS program. Only
   height is affected (L for weight and BMI is never near 0 in the CDC tables).
-  For 1e-4 <= |L| < 0.01, which occurs at about 32.1-32.3 and 39.5-39.6 months
+  For 1e-6 <= |L| < 0.01, which occurs at about 32.1-32.3 and 39.5-39.6 months
   for boys and 57.3-58.2 and 101.6-103.0 months for girls, height z-scores can
   differ from those of the CDC SAS program; in the 10,000-child SAS test data
-  the largest differences are 0.0014 for haz and 0.006 for hap.
+  the largest differences are 0.0014 for haz and 0.006 for hap. For
+  comparison, the sitar package (version 1.5.0) never uses the log form: its
+  zLMS() and cLMS() functions, which LMS2z() calls, replace L == 0 with 1e-7
+  and always uses the Box-Cox formula. who_z() also always uses the Box-Cox
+  formula; the smallest |L| in the WHO tables is 1e-4 (weight-for-age) and
+  3e-4 (BMI-for-age).
+* z-scores and modified z-scores in cdc_z() and who_z() are now computed in compiled code0
+  (results unchanged).
 
 # cdcanthro 0.7.0 (2026-12-05)
 
