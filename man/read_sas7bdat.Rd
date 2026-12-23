@@ -149,8 +149,8 @@ threads, as are character variables read as factors (\code{factor_max}).
 Other character variables are decoded by one thread, because R creates
 strings one at a time; files with many long or distinct character
 values gain little from more threads. Multithreading needs OpenMP; without
-it (as is common when installing from source on macOS) everything runs on
-one thread.
+it, everything runs on one thread. See
+\url{https://github.com/CDC-DNPAO/cdcanthro#multithreading}.
 
 Text: trailing blanks are removed and text is converted from the file's
 encoding (recorded in the file; see \code{attr(sas7bdat_vars(file),
