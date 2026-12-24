@@ -18,6 +18,10 @@ extern SEXP C_sas7bdat_levels(SEXP lev, SEXP n, SEXP w);
 extern SEXP C_sas7bdat_recode(SEXP cols, SEXP maps, SEXP nthreads);
 extern SEXP C_sas7bdat_pread(SEXP path, SEXP offset, SEXP nbytes,
                              SEXP nthreads);
+extern SEXP C_sas7bdat_inflate(SEXP pages, SEXP page_size, SEXP fmt,
+                               SEXP row_len, SEXP method, SEXP max_rows,
+                               SEXP started, SEXP rows_per_vpage,
+                               SEXP nthreads);
 
 static const R_CallMethodDef CallEntries[] = {
   {"C_fast_pnorm", (DL_FUNC) &C_fast_pnorm, 2},
@@ -27,6 +31,7 @@ static const R_CallMethodDef CallEntries[] = {
   {"C_sas7bdat_levels", (DL_FUNC) &C_sas7bdat_levels, 3},
   {"C_sas7bdat_recode", (DL_FUNC) &C_sas7bdat_recode, 3},
   {"C_sas7bdat_pread",  (DL_FUNC) &C_sas7bdat_pread,   4},
+  {"C_sas7bdat_inflate", (DL_FUNC) &C_sas7bdat_inflate, 9},
   {NULL, NULL, 0}
 };
 

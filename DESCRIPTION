@@ -24,6 +24,7 @@ Description: Calculation of sex- and age-standardized growth metrics using
     <doi:10.1542/peds.2025-070697>. The fread_sas() function ("fast read
     SAS") reads SAS data files (.sas7bdat) quickly, in compiled code.
 License: GPL-3
+Copyright: See file inst/COPYRIGHTS (fread_sas()).
 URL: https://github.com/CDC-DNPAO/cdcanthro
 BugReports: https://github.com/CDC-DNPAO/cdcanthro/issues
 Language: en-US

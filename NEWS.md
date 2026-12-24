@@ -6,18 +6,23 @@
   which follows data.table's thread setting; the result does not depend on
   it). For numeric data it is many times faster than haven::read_sas() (on a
   2-million-row file with 9 numeric variables, about 14 times faster with one
-  thread and 21 times with two). It reads uncompressed files from any platform
+  thread and 21 times with two). It reads files from any platform
   (32- and 64-bit, either byte order), converts date, datetime and time
   formats as haven does, and keeps variable labels. Variable names that are
   not syntactic in R get a leading ".": names starting with "_" (_TYPE_
-  becomes ._TYPE_) and R's reserved words (if becomes .if). With factor_max =
-  100, for example, character variables with 100 or fewer distinct values are
-  returned as factors, which is much faster than reading them as character;
-  the default (0) returns no factors. Compressed files are recognized and, if
-  haven is installed, read with haven::read_sas(). Every value taken from the
-  file is checked before use, so a damaged file gives an error, not a crash.
-  New sas7bdat_vars() lists a file's variables without reading the data. haven
-  is a new suggested package.
+  becomes ._TYPE_) and R's reserved words (if becomes .if). Character
+  variables with 10 or fewer distinct values are returned as factors, which is
+  much faster than reading them as character; change the limit with factor_max
+  (0 for no factors). Files compressed with COMPRESS=CHAR (RLE) or
+  COMPRESS=BINARY (RDC) are decompressed in compiled code, on several threads
+  (on a 2-million-row file, 4 to 5 times faster than haven with all variables,
+  and 8 to 9 times with only the numeric ones). It decodes only what the
+  open-source readers ReadStat, pandas and Parso agree on; anything else, such
+  as rows that SAS moved or deleted, or a row that does not decompress
+  exactly, is read with haven::read_sas() if haven is installed. Every value
+  taken from the file is checked before use, so a damaged file gives an error,
+  not a crash. New sas_vars() lists a file's variables without reading the
+  data. haven is a new suggested package.
 * cdc_z() now includes a child aged 730 days (2.0 years). With age in months
   = days / 30.4375, this child is 23.98 months old, just under the 24-month
   lower limit of the CDC charts, and previously got NA. The age is used as

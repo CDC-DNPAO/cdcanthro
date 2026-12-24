@@ -14,6 +14,9 @@
 //                       character variables on R's main thread.
 //   C_sas7bdat_levels   makes the strings for a factor's distinct values.
 //   C_sas7bdat_recode   renumbers factor codes once the levels are sorted.
+//   C_sas7bdat_inflate  finds the rows of a compressed file on a block of
+//                       pages and decompresses them (RLE or RDC), several
+//                       threads at once, for C_sas7bdat_decode() to decode.
 //
 // ---- C_sas7bdat_decode ------------------------------------------------------
 //
@@ -92,6 +95,7 @@
 // out of a function) cannot skip any clean-up.
 
 #include <cstring>
+#include <cstdio>
 #include <cstdint>
 #include <cerrno>
 #define R_NO_REMAP
@@ -572,4 +576,403 @@ extern "C" SEXP C_sas7bdat_pread(SEXP path, SEXP offset, SEXP nbytes,
   if (status == 1) Rf_error("error reading '%s'", fn);
   return ans;
 #endif
+}
+
+// ---- C_sas7bdat_inflate -------------------------------------------------------
+//
+// Compressed files (COMPRESS=CHAR, which SAS calls RLE, and COMPRESS=BINARY,
+// RDC) keep each row in its own "subheader" on a metadata page, found through
+// the page's list of subheader pointers. This routine finds the rows on a
+// batch of pages and decompresses them into a block of fixed-length rows,
+// which C_sas7bdat_decode() then decodes exactly as it decodes uncompressed
+// pages.
+//
+// The format is not published by SAS. The rules here are those on which the
+// three open-source readers consulted agree: ReadStat (used by haven), pandas
+// and Parso. Wherever they disagree, or a file contains anything else this
+// routine does not recognize, it does not guess: it returns a status code,
+// and R reads the whole file with haven::read_sas() instead (or gives an
+// error if fallback = FALSE). In particular it hands over:
+//   - rows that SAS moved or deleted (pointer codes other than 0, 1 and 4),
+//     and pages flagged as holding deleted rows;
+//   - data or mix pages in a compressed file;
+//   - RLE commands 0x2_ and 0x3_, and 0x4_ with a nonzero low nibble, which
+//     the three readers decode differently (none occurs in any test file);
+//   - RDC copies whose source overlaps their destination, which the three
+//     readers treat in three different ways;
+//   - a row that does not decompress to exactly the row length, using all of
+//     its compressed bytes;
+//   - a subheader that ReadStat and pandas/Parso would classify differently
+//     (row or metadata), and metadata found after the rows have begun on a
+//     page that also holds rows.
+// Pointers that lie outside their page are plain corruption: an R error.
+//
+// Arguments: pages (raw: whole pages), page_size (double), fmt (integer:
+// c(u64, big_endian)), row_len (double), method (integer: 1 RLE, 2 RDC),
+// max_rows (double: rows to decompress; rows beyond are only counted and
+// checked), started (logical: rows already found in earlier batches),
+// rows_per_vpage (integer, see below), nthreads (integer).
+//
+// Returns list(status, reason, block, n, n_found, started):
+//   status   0 if all is well, otherwise > 0 and `reason` says why;
+//   block    raw: the n decompressed rows, back to back, padded with zeros to
+//            a whole number of "virtual pages" of rows_per_vpage rows each,
+//            the shape C_sas7bdat_decode() expects;
+//   n_found  rows found on these pages (n of them were decompressed).
+//
+// Threads: the pointers are read and checked on one thread (they may lead to
+// an R error); the rows are then decompressed in parallel, each into its own
+// part of `block`, with no R API calls.
+
+static const int INFLATE_FAIL = -1;       // bad data: no valid decoding
+static const int INFLATE_UNSURE = -2;     // readers disagree on this command
+
+// SAS's RLE (COMPRESS=CHAR). Commands are a control byte: high nibble the
+// command, low nibble part of a length. Returns 0, INFLATE_FAIL or
+// INFLATE_UNSURE; 0 only if the output is exactly m bytes and all n input
+// bytes were used.
+static int sas_rle(const unsigned char *in, int64_t n, unsigned char *out,
+                   int64_t m) {
+  int64_t i = 0, o = 0;
+  while (i < n) {
+    const int hi = in[i] >> 4, lo = in[i] & 0x0F;
+    i++;
+    int64_t copy = 0, fill = 0;
+    unsigned char b = 0;
+    switch (hi) {
+    case 0x0:                                   // copy 64 or more bytes
+      if (i >= n) return INFLATE_FAIL;
+      copy = (int64_t) in[i++] + 64 + lo * 256;
+      break;
+    case 0x1:                                   // copy 4160 or more bytes
+      if (i >= n) return INFLATE_FAIL;
+      copy = (int64_t) in[i++] + 64 + lo * 256 + 4096;
+      break;
+    case 0x4:                                   // repeat a byte 18+ times
+      if (lo != 0) return INFLATE_UNSURE;
+      if (n - i < 2) return INFLATE_FAIL;
+      fill = (int64_t) in[i] + 18;
+      b = in[i + 1];
+      i += 2;
+      break;
+    case 0x5: case 0x6: case 0x7:               // '@', blank or NUL 17+ times
+      if (i >= n) return INFLATE_FAIL;
+      fill = (int64_t) in[i++] + 17 + lo * 256;
+      b = hi == 0x5 ? '@' : hi == 0x6 ? ' ' : 0;
+      break;
+    case 0x8: case 0x9: case 0xA: case 0xB:     // copy 1 to 64 bytes
+      copy = lo + 1 + 16 * (hi - 0x8);
+      break;
+    case 0xC:                                   // repeat a byte 3+ times
+      if (i >= n) return INFLATE_FAIL;
+      fill = lo + 3;
+      b = in[i++];
+      break;
+    case 0xD: case 0xE: case 0xF:               // '@', blank or NUL 2+ times
+      fill = lo + 2;
+      b = hi == 0xD ? '@' : hi == 0xE ? ' ' : 0;
+      break;
+    default:                                    // 0x2, 0x3: readers disagree
+      return INFLATE_UNSURE;
+    }
+    if (copy) {
+      if (copy > n - i || copy > m - o) return INFLATE_FAIL;
+      std::memcpy(out + o, in + i, (size_t) copy);
+      i += copy;
+      o += copy;
+    } else {
+      if (fill > m - o) return INFLATE_FAIL;
+      std::memset(out + o, b, (size_t) fill);
+      o += fill;
+    }
+  }
+  return o == m ? 0 : INFLATE_FAIL;
+}
+
+// SAS's RDC (COMPRESS=BINARY), Ross Data Compression: a 16-bit control word
+// (most significant bit first) says, for each of the next 16 items, whether
+// it is a literal byte (0) or a command (1). Same return values as sas_rle().
+static int sas_rdc(const unsigned char *in, int64_t n, unsigned char *out,
+                   int64_t m) {
+  int64_t i = 0, o = 0;
+  unsigned int ctrl = 0, mask = 0;
+  while (i < n) {
+    mask >>= 1;
+    if (mask == 0) {
+      if (n - i < 2) return INFLATE_FAIL;
+      ctrl = ((unsigned int) in[i] << 8) | in[i + 1];
+      i += 2;
+      mask = 0x8000;
+      if (i >= n) return INFLATE_FAIL;          // a control word with no items
+    }
+    if (!(ctrl & mask)) {                       // literal byte
+      if (o >= m) return INFLATE_FAIL;
+      out[o++] = in[i++];
+      continue;
+    }
+    const int cmd = in[i] >> 4, cnt = in[i] & 0x0F;
+    i++;
+    int64_t fill = 0, copy = 0, ofs = 0;
+    unsigned char b = 0;
+    if (cmd == 0) {                             // short run: 3 to 18
+      if (i >= n) return INFLATE_FAIL;
+      fill = cnt + 3;
+      b = in[i++];
+    } else if (cmd == 1) {                      // long run: 19 to 4114
+      if (n - i < 2) return INFLATE_FAIL;
+      fill = cnt + ((int64_t) in[i] << 4) + 19;
+      b = in[i + 1];
+      i += 2;
+    } else if (cmd == 2) {                      // long copy: 16 to 271
+      if (n - i < 2) return INFLATE_FAIL;
+      ofs = cnt + 3 + ((int64_t) in[i] << 4);
+      copy = (int64_t) in[i + 1] + 16;
+      i += 2;
+    } else {                                    // short copy: 3 to 15
+      if (i >= n) return INFLATE_FAIL;
+      ofs = cnt + 3 + ((int64_t) in[i] << 4);
+      copy = cmd;
+      i++;
+    }
+    if (fill) {
+      if (fill > m - o) return INFLATE_FAIL;
+      std::memset(out + o, b, (size_t) fill);
+      o += fill;
+    } else {
+      if (ofs > o) return INFLATE_FAIL;         // before the start of the row
+      if (copy > ofs) return INFLATE_UNSURE;    // overlapping copy
+      if (copy > m - o) return INFLATE_FAIL;
+      std::memcpy(out + o, out + o - ofs, (size_t) copy);
+      o += copy;
+    }
+  }
+  return o == m ? 0 : INFLATE_FAIL;
+}
+
+static inline uint32_t get_u32(const unsigned char *b, bool big) {
+  return big ? ((uint32_t) b[0] << 24 | (uint32_t) b[1] << 16 |
+                (uint32_t) b[2] << 8 | b[3])
+             : ((uint32_t) b[3] << 24 | (uint32_t) b[2] << 16 |
+                (uint32_t) b[1] << 8 | b[0]);
+}
+
+static inline uint64_t get_uint(const unsigned char *b, int size, bool big) {
+  uint64_t u = 0;
+  for (int t = 0; t < size; t++)
+    u = (u << 8) | b[big ? t : size - 1 - t];
+  return u;
+}
+
+// Signatures of metadata subheaders (32-bit forms).
+static bool known_sig32(uint32_t s) {
+  return s == 0xF7F7F7F7u || s == 0xF6F6F6F6u || s == 0xFFFFFC00u ||
+         s == 0xFFFFFBFEu || (s & 0xFFFFFFF8u) == 0xFFFFFFF8u;
+}
+
+// Is the subheader at b (len bytes) metadata (1), a row (0), or one that the
+// readers would classify differently (-1)? Rule A is the one used by
+// read_sas7bdat.R for metadata (first 4 bytes; on big-endian 64-bit files
+// bytes 5 to 8 after FF FF FF FF), as pandas and Parso do; rule B is
+// ReadStat's, which on 64-bit files also looks at the other 4 bytes.
+static int classify_subheader(const unsigned char *b, int64_t len, bool u64,
+                              bool big) {
+  const int64_t need = u64 ? 8 : 4;
+  if (len < need) return -1;
+  const uint32_t s4 = get_u32(b, big);
+  if (!u64) return known_sig32(s4) ? 1 : 0;
+  bool a, rb;
+  if (big) {
+    a = s4 == 0xFFFFFFFFu ? known_sig32(get_u32(b + 4, big)) : known_sig32(s4);
+    if (s4 == 0xF7F7F7F7u || s4 == 0xF6F6F6F6u) rb = true;
+    else if (s4 != 0xFFFFFFFFu) rb = false;
+    else rb = known_sig32(get_u32(b + 4, big));
+  } else {
+    a = known_sig32(s4);
+    const uint32_t s4b = get_u32(b + 4, big);
+    if ((s4 == 0xF7F7F7F7u || s4 == 0xF6F6F6F6u) && s4b == 0) rb = true;
+    else if (s4b != 0xFFFFFFFFu) rb = false;
+    else rb = known_sig32(s4);
+  }
+  return a == rb ? (a ? 1 : 0) : -1;
+}
+
+static SEXP inflate_result(int status, const char *reason, SEXP block,
+                           double n, double n_found, bool started) {
+  const char *nm[] = {"status", "reason", "block", "n", "n_found", "started", ""};
+  SEXP res = PROTECT(Rf_mkNamed(VECSXP, nm));
+  SET_VECTOR_ELT(res, 0, Rf_ScalarInteger(status));
+  SET_VECTOR_ELT(res, 1, Rf_mkString(reason));
+  SET_VECTOR_ELT(res, 2, block);
+  SET_VECTOR_ELT(res, 3, Rf_ScalarReal(n));
+  SET_VECTOR_ELT(res, 4, Rf_ScalarReal(n_found));
+  SET_VECTOR_ELT(res, 5, Rf_ScalarLogical(started));
+  UNPROTECT(1);
+  return res;
+}
+
+extern "C" SEXP C_sas7bdat_inflate(SEXP pages, SEXP page_size, SEXP fmt,
+                                   SEXP row_len, SEXP method, SEXP max_rows,
+                                   SEXP started_, SEXP rows_per_vpage,
+                                   SEXP nthreads) {
+  if (TYPEOF(pages) != RAWSXP)
+    Rf_error("internal error: 'pages' must be a raw vector");
+  const double ps_d = scalar_real(page_size, "page_size");
+  const double rl_d = scalar_real(row_len, "row_len");
+  const double mx_d = scalar_real(max_rows, "max_rows");
+  if (!(ps_d >= 1024 && ps_d <= 1073741824.0) || ps_d != (double) (int64_t) ps_d)
+    Rf_error("invalid page size");
+  if (!(rl_d >= 1 && rl_d <= 16777216.0) || rl_d != (double) (int64_t) rl_d)
+    Rf_error("invalid row length");
+  if (ISNAN(mx_d) || mx_d < 0) Rf_error("internal error: invalid max_rows");
+  check_int(fmt, 2, "fmt");
+  const int u64i = INTEGER(fmt)[0], bigi = INTEGER(fmt)[1];
+  if ((u64i != 0 && u64i != 1) || (bigi != 0 && bigi != 1))
+    Rf_error("internal error: invalid 'fmt'");
+  const bool u64 = u64i, big = bigi;
+  const int meth = Rf_asInteger(method);
+  if (meth != 1 && meth != 2) Rf_error("internal error: invalid method");
+  if (TYPEOF(started_) != LGLSXP || XLENGTH(started_) != 1 ||
+      LOGICAL(started_)[0] == NA_LOGICAL)
+    Rf_error("internal error: invalid 'started'");
+  bool started = LOGICAL(started_)[0];
+  const int rpv = Rf_asInteger(rows_per_vpage);
+  if (rpv == NA_INTEGER || rpv < 1) Rf_error("internal error: invalid rows_per_vpage");
+  const int nth = get_threads(nthreads);
+
+  const int64_t ps = (int64_t) ps_d, rl = (int64_t) rl_d;
+  const int64_t nbytes = (int64_t) XLENGTH(pages);
+  if (nbytes % ps != 0) Rf_error("internal error: 'pages' is not whole pages");
+  const int64_t np = nbytes / ps;
+  if ((int64_t) rpv * rl > 1073741824) Rf_error("internal error: rows_per_vpage too large");
+  const int64_t want = mx_d < 9.0e15 ? (int64_t) mx_d : (int64_t) 9e15;
+
+  const int isz = u64 ? 8 : 4, boff = u64 ? 32 : 16, phdr = boff + 8,
+            psz = u64 ? 24 : 12;
+  const unsigned char *P = RAW(pages);
+
+  // Room for every subheader of the batch (each pointer takes psz bytes).
+  const int64_t cap = np * (ps / psz) + 1;
+  const unsigned char **src = (const unsigned char **) R_alloc((size_t) cap, sizeof(*src));
+  int64_t *slen = (int64_t *) R_alloc((size_t) cap, sizeof(int64_t));
+  unsigned char *scomp = (unsigned char *) R_alloc((size_t) cap, 1);
+  int64_t n = 0, n_found = 0;
+  char reason[200];
+
+  // ---- pass 1: find and check the rows (one thread) ----------------------
+  for (int64_t p = 0; p < np; p++) {
+    const unsigned char *pg = P + p * ps;
+    const int t = (int) get_uint(pg + boff, 2, big);
+    const int bc = (int) get_uint(pg + boff + 2, 2, big);
+    const int64_t sc = (int64_t) get_uint(pg + boff + 4, 2, big);
+    const int kind = t & 0x0F00;
+    if ((t & 0x9000) && kind != 0x0100) continue;     // index and other pages
+    if (t & 0x0080)
+      return inflate_result(1, "a compressed file with deleted rows",
+                            R_NilValue, 0, n_found, started);
+    if (kind == 0x0100 && bc == 0) continue;          // empty data page
+    if (kind == 0x0100 || kind == 0x0200)
+      return inflate_result(2, "a compressed file that also has data or mix pages",
+                            R_NilValue, 0, n_found, started);
+    if (kind != 0 && kind != 0x0400) {
+      std::snprintf(reason, sizeof reason,
+                    "a compressed file with an unknown page type (0x%04x)", t);
+      return inflate_result(3, reason, R_NilValue, 0, n_found, started);
+    }
+    if (phdr + sc * psz > ps)
+      Rf_error("corrupt file: too many subheaders on a page");
+    int64_t page_rows = 0;
+    bool late_meta = false;
+    for (int64_t k = 0; k < sc; k++) {
+      const unsigned char *q = pg + phdr + k * psz;
+      const uint64_t off = get_uint(q, isz, big), len = get_uint(q + isz, isz, big);
+      const int comp = q[2 * isz], type = q[2 * isz + 1];
+      if (len == 0 || comp == 1) continue;            // empty or truncated
+      if (comp != 0 && comp != 4) {
+        std::snprintf(reason, sizeof reason,
+                      "a compressed file with rows that were moved, deleted "
+                      "or stored in an unknown way (code %d)", comp);
+        return inflate_result(4, reason, R_NilValue, 0, n_found, started);
+      }
+      if (off < (uint64_t) phdr || off > (uint64_t) ps || len > (uint64_t) ps - off)
+        Rf_error("corrupt file: subheader outside page");
+      const unsigned char *s = pg + off;
+      if (comp == 0) {
+        const int cl = classify_subheader(s, (int64_t) len, u64, big);
+        if (cl < 0 || (cl == 0 && type != 1) || (cl == 1 && type > 1))
+          return inflate_result(6, "a compressed file with a subheader that could "
+                                "be either a row or metadata", R_NilValue, 0,
+                                n_found, started);
+        if (cl == 1) {                                // metadata
+          if (started) late_meta = true;
+          continue;
+        }
+        if ((int64_t) len != rl)
+          return inflate_result(7, "a compressed file with an uncompressed row "
+                                "of the wrong length", R_NilValue, 0, n_found,
+                                started);
+      } else if (type != 1) {
+        return inflate_result(6, "a compressed file with a compressed row of "
+                              "an unknown type", R_NilValue, 0, n_found, started);
+      }
+      if (late_meta)
+        return inflate_result(5, "a compressed file with metadata among its rows",
+                              R_NilValue, 0, n_found, started);
+      started = true;
+      page_rows++;
+      n_found++;
+      if (n < want) {
+        src[n] = s;
+        slen[n] = (int64_t) len;
+        scomp[n] = (unsigned char) comp;
+        n++;
+      }
+    }
+    if (late_meta && page_rows > 0)
+      return inflate_result(5, "a compressed file with metadata among its rows",
+                            R_NilValue, 0, n_found, started);
+  }
+
+  // ---- pass 2: decompress, rows in parallel ------------------------------
+  const int64_t nv = (n + rpv - 1) / rpv;
+  const int64_t total = nv * rpv * rl;
+  if ((double) total > (double) R_XLEN_T_MAX)
+    Rf_error("a batch of decompressed rows is too large; use a smaller 'batch_mb'");
+  SEXP block = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) total));
+  unsigned char *ob = RAW(block);
+  if (total > n * rl) std::memset(ob + n * rl, 0, (size_t) (total - n * rl));
+  int64_t bad_row = -1;
+  int bad_code = 0;
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(nth) schedule(dynamic, 512) if (n > 2000 && nth > 1)
+#endif
+  for (int64_t i = 0; i < n; i++) {
+    unsigned char *o = ob + i * rl;
+    int r = 0;
+    if (scomp[i] == 0) std::memcpy(o, src[i], (size_t) rl);
+    else if (meth == 1) r = sas_rle(src[i], slen[i], o, rl);
+    else r = sas_rdc(src[i], slen[i], o, rl);
+    if (r != 0) {
+#ifdef _OPENMP
+      #pragma omp critical(sas7bdat_inflate_bad)
+#endif
+      {
+        if (bad_row < 0 || i < bad_row) { bad_row = i; bad_code = r; }
+      }
+    }
+  }
+  if (bad_row >= 0) {
+    std::snprintf(reason, sizeof reason,
+                  bad_code == INFLATE_UNSURE
+                    ? "a compressed file using a compression code that "
+                      "fread_sas() does not decode (in row %lld of this batch)"
+                    : "a compressed file in which row %lld of this batch did "
+                      "not decompress to the expected length",
+                  (long long) bad_row + 1);
+    UNPROTECT(1);
+    return inflate_result(bad_code == INFLATE_UNSURE ? 9 : 8, reason,
+                          R_NilValue, 0, n_found, started);
+  }
+  SEXP res = inflate_result(0, "", block, (double) n, (double) n_found, started);
+  UNPROTECT(1);
+  return res;
 }

@@ -1,6 +1,6 @@
 # fread_sas(): fast read of SAS data -- reads a SAS data file (.sas7bdat)
 # into a data.table. The name follows data.table's fread() ("fast read").
-# sas7bdat_vars(): list a file's variables without reading any data.
+# sas_vars(): list a file's variables without reading any data.
 #
 # The file format is not published by SAS; this follows the layout used by
 # the ReadStat C library (which haven uses), the Parso Java library and
@@ -34,14 +34,17 @@
 # cdcanthro.sas_readbin = TRUE makes macOS and Linux read pages with readBin()
 # as on Windows, so both ways of reading can be tested on one machine.
 #
-# Supported: uncompressed files from any platform: 32- and 64-bit, little-
-# and big-endian, numeric variables of any length (the usual 8 bytes, or 2-7
-# bytes set by a SAS LENGTH statement), mix pages, deleted rows (dropped) and
-# amended metadata pages at the end of the file.
-# Not supported: compressed files (COMPRESS=CHAR or BINARY) and rows stored
-# inside subheaders. These are detected, and the file is read with
-# haven::read_sas() if fallback = TRUE and haven is installed; otherwise
-# there is an error.
+# Supported: files from any platform: 32- and 64-bit, little- and
+# big-endian, numeric variables of any length (the usual 8 bytes, or 2-7
+# bytes set by a SAS LENGTH statement), mix pages, deleted rows (dropped),
+# amended metadata pages at the end of the file, and compressed files
+# (COMPRESS=CHAR, RLE, and COMPRESS=BINARY, RDC; see sb_batch_compressed()
+# and C_sas7bdat_inflate in src/sas7bdat.cpp).
+# Not supported: rows stored inside subheaders of uncompressed files, and
+# anything in a compressed file that the open-source readers decode
+# differently or that is unusual (moved or deleted rows, among others). These
+# are detected, and the file is read with haven::read_sas() if fallback =
+# TRUE and haven is installed; otherwise there is an error.
 #
 # Corrupt files: every count, offset and length taken from the file is
 # checked before it is used, and a value that does not fit gives an error
@@ -60,8 +63,8 @@
 # is a date format becomes Date, a datetime format POSIXct (UTC), and a time
 # format an "hms"/"difftime" vector of seconds.
 #
-# Factors: with factor_max > 0, character variables with at most that many
-# distinct values become factors. The number is not stored in the file, so
+# Factors: character variables with at most factor_max (default 10) distinct
+# values become factors; factor_max = 0 keeps all of them as character. The number is not stored in the file, so
 # the C++ code starts every character variable as factor codes and switches
 # it to character if one value too many turns up. Levels are sorted here at
 # the end (byte order, as sort(method = "radix")), and the codes renumbered.
@@ -69,13 +72,13 @@
 # Variable names: SAS names that are not syntactic R names get a leading
 # "." (see sb_r_names()): names starting with "_" (e.g. _TYPE_ -> ._TYPE_)
 # and R's reserved words (e.g. if -> .if, NA -> .NA). `cols` accepts either
-# the SAS name or the R name. sas7bdat_vars() lists the names as stored in
+# the SAS name or the R name. sas_vars() lists the names as stored in
 # the file.
 
 fread_sas <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
                       labels = TRUE, batch_mb = 64, fallback = TRUE,
                       nthreads = data.table::getDTthreads(),
-                      factor_max = 0) {
+                      factor_max = 10) {
   sb_check_args(file, cols, n_max, dates, labels, batch_mb, fallback, nthreads,
                 factor_max)
   factor_max <- as.integer(factor_max)
@@ -83,17 +86,18 @@ fread_sas <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
   v <- m$vars
   sel <- sb_match_cols(cols, v$name)
   if (!is.null(m$unsupported))
-    return(sb_fallback(file, v$name[sel], n_max, m$unsupported, fallback,
-                       factor_max))
+    return(sb_fallback(file, v$name[sel], n_max, m$unsupported, fallback, factor_max,
+                       dates, labels))
   if (!length(sel)) return(data.table())
   N <- min(m$n_live, n_max)
   pages_per_batch <- max(1, floor(batch_mb * 2^20 / m$page_size))
 
   r <- sb_read_pages(file, m, sel, N, pages_per_batch, as.integer(nthreads),
                      factor_max)
-  if (isTRUE(r$unsupported))
+  if (!is.null(r$unsupported))
     return(sb_fallback(file, v$name[sel], n_max,
-                       "stores rows inside subheaders", fallback, factor_max))
+                       if (isTRUE(r$unsupported)) "stores rows inside subheaders"
+                       else r$unsupported, fallback, factor_max, dates, labels))
   if (r$n < N)
     stop("corrupt file: found ", r$n, " rows but the header says ", N,
          call. = FALSE)
@@ -119,12 +123,13 @@ fread_sas <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
   res
 }
 
-sas7bdat_vars <- function(file) {
+sas_vars <- function(file) {
   sb_check_args(file)
   m <- sb_meta(file)
   v <- m$vars[, c("name", "type", "width", "format", "label")]
   attr(v, "rows") <- m$n_live
   attr(v, "encoding") <- m$encoding
+  attr(v, "compression") <- if (is.null(m$compression)) "none" else m$compression
   if (!is.null(m$unsupported)) attr(v, "unsupported") <- m$unsupported
   v
 }
@@ -226,7 +231,19 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
   filled <- 0
   seen <- 0        # rows passed so far, deleted ones included (for mix pages)
   p <- 0
-  while (p < m$page_count && filled < N) {
+  comp <- !is.null(m$compression)
+  if (comp) {
+    # Compressed: decompressed batches are larger than the pages they come
+    # from, so read fewer pages at a time. When all rows are wanted, every
+    # page is checked, so that the rows found can be compared with the count
+    # in the header (any difference: hand the file to haven).
+    pages_per_batch <- max(1, pages_per_batch %/% 4)
+    rows_per_vpage <- as.integer(max(1, floor(2^20 / m$row_len)))
+    check_all <- N == m$n_live
+    started <- FALSE
+    found <- 0
+  }
+  while (p < m$page_count && (filled < N || (comp && check_all))) {
     np <- min(pages_per_batch, m$page_count - p)
     at <- m$hdr_len + p * m$page_size
     if (use_c) {
@@ -238,13 +255,26 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
       if (length(P) < np * m$page_size)
         sb_corrupt("it ends in the middle of a page")
     }
-    r <- sb_batch(P, np, m, sel, seen, N - filled, out, filled, nthreads,
-                  lev, nlev, factor_max)
-    if (isTRUE(r$unsupported)) return(list(unsupported = TRUE))
+    r <- if (comp)
+      sb_batch_compressed(P, m, sel, N - filled, out, filled, nthreads, lev,
+                          nlev, factor_max, started, rows_per_vpage)
+    else
+      sb_batch(P, np, m, sel, seen, N - filled, out, filled, nthreads,
+               lev, nlev, factor_max)
+    if (!is.null(r$unsupported)) return(list(unsupported = r$unsupported))
+    if (comp) {
+      started <- r$started
+      found <- found + r$n_found
+    }
     seen <- seen + r$n_all
     filled <- filled + r$n
     p <- p + np
   }
+  if (comp && (filled < N || (check_all && found != m$n_rows)))
+    return(list(unsupported = paste0(
+      "a compressed file in which ", format(found, big.mark = ","),
+      " rows were found but the header says ",
+      format(m$n_rows, big.mark = ","))))
   if (factor_max > 0L && filled == N) {
     # Variables still integer are factors: make the levels, then renumber.
     maps <- levs <- vector("list", length(sel))
@@ -279,9 +309,10 @@ sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
   bc <- u16(m$boff + 2)                    # block count (rows on data pages)
   sc <- u16(m$boff + 4)                    # subheader count
   kind <- bitwAnd(ty, 0x0F00L)
-  data <- kind == 0x0100L & ty != 0x9000L
-  mix  <- kind == 0x0200L
-  meta <- !data & !mix & ty != 0x9000L
+  data <- kind == 0x0100L
+  skip <- sb_skip_page(ty)
+  mix  <- kind == 0x0200L & !skip
+  meta <- !data & !mix & !skip
 
   # Rows stored inside subheaders are not decoded here (hand over to haven).
   for (i in which((mix | meta) & sc > 0L))
@@ -330,6 +361,37 @@ sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
              as.double(max_rows), out, as.double(out_start),
              as.integer(nthreads), lev, nlev, factor_max)
   list(n = n, n_all = n_all)
+}
+
+# Compressed files: find and decompress the rows on a batch of pages in C
+# (see C_sas7bdat_inflate in src/sas7bdat.cpp), then decode them as if they
+# were pages of rows_per_vpage rows each. Anything C_sas7bdat_inflate cannot
+# decode with certainty comes back as list(unsupported = <reason>), and the
+# file is then read with haven.
+sb_batch_compressed <- function(P, m, sel, max_rows, out, out_start, nthreads,
+                                lev, nlev, factor_max, started, rows_per_vpage) {
+  z <- .Call(C_sas7bdat_inflate, P, as.double(m$page_size),
+             as.integer(c(m$u64, m$endian == "big")), as.double(m$row_len),
+             match(m$compression, c("RLE", "RDC")), as.double(max_rows),
+             started, rows_per_vpage, as.integer(nthreads))
+  if (z$status != 0L) return(list(unsupported = z$reason))
+  n <- z$n
+  if (n > 0) {
+    nv <- ceiling(n / rows_per_vpage)
+    cnt <- rep(rows_per_vpage, nv)
+    cnt[nv] <- n - (nv - 1) * rows_per_vpage
+    v <- m$vars
+    k <- .Call(C_sas7bdat_decode, z$block,
+               as.double(rows_per_vpage * m$row_len), as.integer(seq_len(nv) - 1L),
+               integer(nv), as.integer(cnt), NULL, as.double(m$row_len),
+               as.integer(v$offset[sel]), as.integer(v$width[sel]),
+               v$type[sel] == "double", identical(m$endian, "big"),
+               as.double(max_rows), out, as.double(out_start),
+               as.integer(nthreads), lev, nlev, factor_max)
+    if (k != n) stop("internal error: decoded ", k, " of ", n, " rows",
+                     call. = FALSE)
+  }
+  list(n = n, n_all = n, n_found = z$n_found, started = z$started)
 }
 
 # TRUE if a page holds rows inside subheaders (compressed, moved or
@@ -389,7 +451,7 @@ sb_meta <- function(file) {
     p
   }
   ptype <- function(p) sb_u16(p, m$boff, e)
-  is_data <- function(t) bitwAnd(t, 0x0F00L) == 0x0100L && t != 0x9000L
+  is_data <- function(t) bitwAnd(t, 0x0F00L) == 0x0100L
 
   # Metadata pages at the start of the file, up to the first data page ...
   subs <- list()
@@ -398,26 +460,45 @@ sb_meta <- function(file) {
     p <- page(i)
     t <- ptype(p)
     if (is_data(t)) { first_data <- i; break }
-    subs <- c(subs, sb_subheaders(p, t, m))
+    new <- sb_subheaders(p, t, m)
+    subs <- c(subs, new)
+    # A compressed file keeps its rows on metadata pages, so it has no data
+    # page to stop at. Stop at the first page with compressed rows instead:
+    # looking through all of them here would take very long.
+    if (sb_has_rows(new)) { first_data <- i; break }
   }
   # ... and amended metadata pages at the end, after the last data page.
   tail_subs <- list()
-  if (first_data < m$page_count - 1) {
-    for (i in (m$page_count - 1):(first_data + 1)) {
-      p <- page(i)
-      t <- ptype(p)
-      if (is_data(t)) break
-      tail_subs <- c(sb_subheaders(p, t, m), tail_subs)
+  i <- m$page_count - 1
+  while (i > first_data) {
+    p <- page(i)
+    t <- ptype(p)
+    if (is_data(t)) break
+    new <- sb_subheaders(p, t, m)
+    if (sb_has_rows(new)) break
+    tail_subs <- c(new, tail_subs)
+    i <- i - 1
+  }
+  # Sometimes data pages follow the amended pages. If some variables are
+  # still undescribed (each has one format-and-label subheader), look further
+  # back, reading only page headers until the amended pages are found.
+  if (!length(tail_subs) && i > first_data && sb_incomplete(subs, m)) {
+    while (i > first_data) {
+      seek(con, m$hdr_len + i * m$page_size)
+      t <- ptype(readBin(con, "raw", m$phdr))
+      if (is_data(t)) {
+        if (length(tail_subs)) break
+      } else if (!sb_skip_page(t)) {
+        tail_subs <- c(sb_subheaders(page(i), t, m), tail_subs)
+      }
+      i <- i - 1
     }
   }
   subs <- c(subs, tail_subs)
 
   sig <- vapply(subs, function(x) x$sig, integer(1))
-  if (anyNA(sig)) m$unsupported <- "compressed"
   isz <- m$isz
   texts <- lapply(subs[which(sig == -3L)], function(x) x$s[-seq_len(isz)])
-  if (length(texts) && length(grepRaw("SASYZCR", texts[[1]])))
-    m$unsupported <- "compressed (COMPRESS=CHAR or BINARY)"
   one <- function(s, min_len, what) {
     k <- which(sig == s)
     if (!length(k)) sb_corrupt("no ", what, " subheader")
@@ -433,18 +514,6 @@ sb_meta <- function(file) {
   ncol <- sb_int(one(-151587082L, 2 * isz, "column size"), isz, isz, e)
   if (m$n_del > m$n_rows) m$n_del <- 0
   m$n_live <- m$n_rows - m$n_del
-  # Row checks apply to uncompressed files with variables. (Compressed rows
-  # are smaller, so a compressed file can hold more rows than this allows.)
-  if (ncol > 0 && is.null(m$unsupported)) {
-    if (m$row_len < 1 || m$row_len > m$page_size - m$phdr)
-      sb_corrupt("invalid row length (", m$row_len, ")")
-    capacity <- m$page_count * floor((m$page_size - m$phdr) / m$row_len)
-    if (m$n_rows > capacity)
-      sb_corrupt("the header claims ", m$n_rows, " rows, more than the file holds")
-    if (ncol > m$row_len)
-      sb_corrupt("invalid number of variables (", ncol, ")")
-  }
-  if (ncol > 1e6) sb_corrupt("invalid number of variables (", ncol, ")")
 
   txt <- function(s, o) {
     if (o + 6 > length(s)) return("")
@@ -454,6 +523,51 @@ sb_meta <- function(file) {
     if (off >= length(blob)) return("")
     sb_text(blob[off + seq_len(min(ln, length(blob) - off))], m$encoding)
   }
+
+  # Compression: the method is named in the text that the row size
+  # subheader points to, 118 bytes before its end (as ReadStat reads it);
+  # pandas finds the same name in the first text subheader. Both must agree.
+  # COMPRESS=CHAR is "SASYZCRL" (RLE), COMPRESS=BINARY is "SASYZCR2" (RDC).
+  lit <- if (length(rs) >= (if (u64) 250 else 190)) txt(rs, length(rs) - 118) else ""
+  in_text <- if (length(texts))
+    c(RLE = length(grepRaw("SASYZCRL", texts[[1]])) > 0,
+      RDC = length(grepRaw("SASYZCR2", texts[[1]])) > 0) else c(RLE = FALSE, RDC = FALSE)
+  method <- switch(lit, SASYZCRL = "RLE", SASYZCR2 = "RDC", NULL)
+  if (!is.null(method) && sum(in_text) == 1L && in_text[[method]]) {
+    m$compression <- method
+  } else if (nzchar(lit) || any(in_text) ||
+             (length(texts) && length(grepRaw("SASYZCR", texts[[1]])))) {
+    m$unsupported <- paste0("compressed in a way fread_sas() does not ",
+                            "recognize (", if (nzchar(lit)) lit else "unnamed", ")")
+  }
+  if (anyNA(sig) && is.null(m$compression) && is.null(m$unsupported))
+    m$unsupported <- "a file with compressed rows but no compression method"
+  if (!is.null(m$compression) && m$n_del > 0)
+    m$unsupported <- "a compressed file with deleted rows"
+  if (!is.null(m$compression) && (m$row_len < 1 || m$row_len > 2^24))
+    m$unsupported <- paste0("a compressed file with rows of ",
+                            m$row_len, " bytes")
+
+  # Row checks apply to uncompressed files with variables. (Compressed rows
+  # are smaller, so a compressed file can hold more rows than this allows.)
+  if (ncol > 0 && is.null(m$unsupported) && is.null(m$compression)) {
+    if (m$row_len < 1 || m$row_len > m$page_size - m$phdr)
+      sb_corrupt("invalid row length (", m$row_len, ")")
+    capacity <- m$page_count * floor((m$page_size - m$phdr) / m$row_len)
+    if (m$n_rows > capacity)
+      sb_corrupt("the header claims ", m$n_rows, " rows, more than the file holds")
+    if (ncol > m$row_len)
+      sb_corrupt("invalid number of variables (", ncol, ")")
+  }
+  if (ncol > 0 && !is.null(m$compression)) {
+    if (ncol > m$row_len)
+      sb_corrupt("invalid number of variables (", ncol, ")")
+    # Each compressed row takes at least a subheader pointer and one byte.
+    capacity <- m$page_count * floor((m$page_size - m$phdr) / (m$ptr_size + 1))
+    if (m$n_rows > capacity)
+      sb_corrupt("the header claims ", m$n_rows, " rows, more than the file holds")
+  }
+  if (ncol > 1e6) sb_corrupt("invalid number of variables (", ncol, ")")
   nm <- character(0); off <- numeric(0); wd <- numeric(0); ty <- integer(0)
   fmt <- character(0); lab <- character(0)
   for (x in subs) {
@@ -508,15 +622,38 @@ sb_pointer <- function(p, k, m) {
               len = sb_int(p, base + m$isz, m$isz, e),
               comp = as.integer(p[base + 2 * m$isz + 1]),
               type = as.integer(p[base + 2 * m$isz + 2]))
-  if (ptr$len > 0 && (ptr$off < m$phdr || ptr$off + ptr$len > length(p)))
+  # Truncated and other special entries (comp not 0) are never followed, and
+  # their positions need not be valid.
+  if (ptr$comp == 0L && ptr$len > 0 && (ptr$off < m$phdr || ptr$off + ptr$len > length(p)))
     sb_corrupt("subheader outside page")
   ptr
+}
+
+# TRUE for pages that hold neither rows nor metadata and must be skipped:
+# index pages (0x8000) and pages of compressed data's bookkeeping (0x9000).
+# As in ReadStat, either of the bits in 0x9000 marks such a page, unless it is
+# a data page.
+sb_skip_page <- function(t)
+  bitwAnd(t, 0x9000L) != 0L & bitwAnd(t, 0x0F00L) != 0x0100L
+
+# TRUE if any of these subheaders is a compressed row (see sb_subheaders()).
+sb_has_rows <- function(subs)
+  anyNA(vapply(subs, function(x) x$sig, integer(1)))
+
+# TRUE if there are fewer format-and-label subheaders than variables.
+sb_incomplete <- function(subs, m) {
+  sig <- vapply(subs, function(x) x$sig, integer(1))
+  k <- which(sig == -151587082L)
+  if (!length(k)) return(TRUE)
+  s <- subs[[k[1]]]$s
+  length(s) >= 2 * m$isz && sum(sig == -1026L, na.rm = TRUE) <
+    sb_int(s, m$isz, m$isz, m$endian)
 }
 
 # Subheaders on a metadata or mix page: a list of list(sig, s); sig is NA for
 # compressed data.
 sb_subheaders <- function(p, t, m) {
-  if (t == 0x9000L || !bitwAnd(t, 0x0F00L) %in% c(0L, 0x0200L, 0x0400L))
+  if (sb_skip_page(t) || !bitwAnd(t, 0x0F00L) %in% c(0L, 0x0200L, 0x0400L))
     return(list())
   nsub <- sb_u16(p, m$boff + 4, m$endian)
   if (m$phdr + nsub * m$ptr_size > length(p))
@@ -624,7 +761,8 @@ sb_as_date <- function(x, format) {
   x
 }
 
-sb_fallback <- function(file, cols, n_max, why, fallback, factor_max = 0L) {
+sb_fallback <- function(file, cols, n_max, why, fallback, factor_max = 0L,
+                        dates = TRUE, labels = TRUE) {
   if (!fallback || !requireNamespace("haven", quietly = TRUE))
     stop("'", basename(file), "' is ", why, ", which fread_sas() does ",
          "not decode; read it with haven::read_sas()", call. = FALSE)
@@ -635,6 +773,12 @@ sb_fallback <- function(file, cols, n_max, why, fallback, factor_max = 0L) {
   if (!is.null(cols)) x <- x[cols]
   x <- as.data.table(x)
   setnames(x, sb_r_names(names(x)))
+  # haven always converts dates and keeps labels; undo that if not wanted
+  for (j in seq_along(x)) {
+    if (!dates && inherits(x[[j]], c("Date", "POSIXct", "difftime")))
+      set(x, j = j, value = sb_undate(x[[j]]))
+    if (!labels) setattr(x[[j]], "label", NULL)
+  }
   # The same factor rule as for files decoded here
   if (factor_max > 0L && nrow(x) > 0L)
     for (j in which(vapply(x, is.character, NA)))
@@ -645,4 +789,14 @@ sb_fallback <- function(file, cols, n_max, why, fallback, factor_max = 0L) {
         set(x, j = j, value = f)
       }
   x
+}
+
+# The number SAS stores for a date, datetime or time: the reverse of
+# sb_as_date(). Keeps the variable label.
+sb_undate <- function(x) {
+  add <- if (inherits(x, "Date")) 3653 else
+    if (inherits(x, "POSIXct")) 315619200 else 0
+  y <- as.vector(unclass(x)) + add
+  attr(y, "label") <- attr(x, "label")
+  y
 }

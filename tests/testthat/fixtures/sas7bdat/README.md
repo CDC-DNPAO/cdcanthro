@@ -13,7 +13,8 @@ redistributed under pandas' BSD 3-Clause License, reproduced below.
 | test10.sas7bdat | 32-bit, big-endian |
 | test13.sas7bdat | 64-bit, big-endian, data rows on a mix page |
 | test_sas7bdat_1.csv | expected values for test1, test7, test10 and test13 (the same data) |
-| test2.sas7bdat  | the same data, compressed (detected; read by haven if fallback = TRUE) |
+| test2.sas7bdat  | the same data, 32-bit, little-endian, compressed with COMPRESS=CHAR (RLE) |
+| test14.sas7bdat | the same data, 64-bit, big-endian, compressed with COMPRESS=BINARY (RDC) |
 | airline.sas7bdat, airline.csv | a numeric variable stored in 4 bytes |
 | cars.sas7bdat   | numeric variables stored in 3 and 4 bytes |
 | datetime.sas7bdat, datetime.csv | date and datetime formats, including extreme dates |

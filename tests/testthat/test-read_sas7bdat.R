@@ -1,9 +1,10 @@
-# Tests for fread_sas() and sas7bdat_vars().
+# Tests for fread_sas() and sas_vars().
 #
 # 1. Files made by SAS (fixtures/sas7bdat, from the pandas test suite; see the
 #    README there), compared with pandas' expected values: every combination
 #    of 32/64-bit and little/big-endian, truncated numerics, dates, deleted
-#    rows, zero rows and a compressed file.
+#    rows, zero rows, and files compressed with COMPRESS=CHAR (RLE) and
+#    COMPRESS=BINARY (RDC).
 # 2. The example file in inst/extdata (written by haven), compared with the
 #    NHanes rows it was made from, plus cols, n_max and batch size.
 # 3. Arguments, and files damaged in targeted ways: each must give an R
@@ -16,8 +17,13 @@
 # 7. Threads: identical results for any number of threads and for both ways
 #    of reading pages (C's pread() and R's readBin()).
 # 8. Factors (factor_max): the same as reading text and converting it.
+# 9. Compressed files: decoded exactly like their uncompressed twin, each
+#    RLE and RDC command checked on hand-made rows, and every case in which
+#    the readers disagree, or the file is unusual, handed to haven.
 
 sas_fixture <- function(f) test_path("fixtures", "sas7bdat", f)
+# All text as character: for tests that compare text with other sources.
+fread_chr <- function(...) fread_sas(..., factor_max = 0)
 example_file <- function() system.file("extdata", "nhanes_sample.sas7bdat",
                                        package = "cdcanthro")
 
@@ -55,7 +61,7 @@ expected_test1 <- function() {
 test_that("32/64-bit, little/big-endian files give pandas' expected values", {
   e <- expected_test1()
   for (f in c("test1", "test7", "test10", "test13")) {
-    x <- fread_sas(sas_fixture(paste0(f, ".sas7bdat")), dates = FALSE,
+    x <- fread_chr(sas_fixture(paste0(f, ".sas7bdat")), dates = FALSE,
                    labels = FALSE)
     expect_s3_class(x, "data.table")
     expect_identical(dim(x), c(10L, 100L), label = f)
@@ -67,14 +73,14 @@ test_that("32/64-bit, little/big-endian files give pandas' expected values", {
 test_that("variables stored in 3 or 4 bytes are decoded", {
   a <- fread_sas(sas_fixture("airline.sas7bdat"))
   e <- utils::read.csv(sas_fixture("airline.csv"))
-  expect_identical(sas7bdat_vars(sas_fixture("airline.sas7bdat"))$width,
+  expect_identical(sas_vars(sas_fixture("airline.sas7bdat"))$width,
                    c(4L, 8L, 8L, 8L, 8L, 8L))
   expect_identical(as.vector(a$YEAR), round(e$YEAR))  # 4-byte variable: years
   for (v in c("Y", "W", "R", "L", "K"))
     expect_equal(a[[v]], e[[v]], tolerance = 1e-10, ignore_attr = TRUE)
 
   cars <- fread_sas(sas_fixture("cars.sas7bdat"))
-  expect_identical(sas7bdat_vars(sas_fixture("cars.sas7bdat"))$width,
+  expect_identical(sas_vars(sas_fixture("cars.sas7bdat"))$width,
                    c(8L, 3L, 8L, 4L))
   expect_identical(dim(cars), c(392L, 4L))
   expect_identical(unname(unlist(cars[1:3, ])),
@@ -105,7 +111,7 @@ test_that("rows marked deleted are dropped", {
   f <- sas_fixture("load_log.sas7bdat")
   x <- fread_sas(f)
   expect_identical(nrow(x), 2088L)                    # 2,097 rows, 9 deleted
-  expect_identical(attr(sas7bdat_vars(f), "rows"), 2088)
+  expect_identical(attr(sas_vars(f), "rows"), 2088)
   expect_false(anyNA(x$operationDateTime))
   # the same rows, whatever the batch size
   expect_identical(fread_sas(f, batch_mb = 0.01), x)
@@ -118,20 +124,27 @@ test_that("a file with variables but no rows", {
   expect_identical(ncol(x), 2L)
 })
 
-test_that("compressed files are detected and handed to haven", {
-  f <- sas_fixture("test2.sas7bdat")
-  expect_error(fread_sas(f, fallback = FALSE), "compressed")
-  expect_identical(attr(sas7bdat_vars(f), "unsupported"),
-                   "compressed (COMPRESS=CHAR or BINARY)")
-  skip_if_not_installed("haven")
-  expect_message(x <- fread_sas(f), "reading it with haven")
-  ref <- fread_sas(sas_fixture("test1.sas7bdat"))
-  expect_equal(as.data.frame(x), as.data.frame(ref), ignore_attr = TRUE)
-  expect_message(y <- fread_sas(f, cols = c("Column3", "Column1")),
-                 "reading it with haven")
-  expect_equal(as.data.frame(y), as.data.frame(ref[, c("Column3", "Column1")]),
-               ignore_attr = TRUE)
-  expect_error(suppressMessages(fread_sas(f, cols = "nope")), "not in file")
+test_that("compressed files (COMPRESS=CHAR and BINARY) are decoded", {
+  ref <- fread_sas(sas_fixture("test1.sas7bdat"))      # the same data
+  expect_identical(attr(sas_vars(sas_fixture("test1.sas7bdat")), "compression"),
+                   "none")
+  # test2: 32-bit little-endian, RLE; test14: 64-bit big-endian, RDC
+  fx <- c(test2 = "RLE", test14 = "RDC")
+  for (nm in names(fx)) {
+    g <- sas_fixture(paste0(nm, ".sas7bdat"))
+    v <- sas_vars(g)
+    expect_identical(attr(v, "compression"), fx[[nm]])
+    expect_null(attr(v, "unsupported"))
+    expect_silent(x <- fread_sas(g, fallback = FALSE))
+    expect_identical(x, ref)
+    for (nt in 1:2) expect_identical(fread_sas(g, nthreads = nt, batch_mb = 0.001), ref)
+    expect_identical(fread_chr(g), fread_chr(sas_fixture("test1.sas7bdat")))
+    expect_identical(fread_sas(g, cols = c("Column3", "Column1")),
+                     ref[, c("Column3", "Column1")])
+    for (n in c(0, 3))
+      expect_identical(fread_sas(g, n_max = n),
+                       fread_sas(sas_fixture("test1.sas7bdat"), n_max = n))
+  }
 })
 
 test_that("SAS names that are not syntactic in R get a leading '.'", {
@@ -139,20 +152,20 @@ test_that("SAS names that are not syntactic in R get a leading '.'", {
   sas <- c("_TYPE_", "_FREQ_", "if", "NA", "TRUE", "wt", "in", "NA_real_", "If")
   r   <- c("._TYPE_", "._FREQ_", ".if", ".NA", ".TRUE", "wt", ".in",
            ".NA_real_", "If")
-  x <- fread_sas(f)
+  x <- fread_chr(f)
   expect_identical(names(x), r)
   expect_identical(make.names(names(x)), names(x))   # all syntactic now
-  expect_identical(sas7bdat_vars(f)$name, sas)       # names as stored
+  expect_identical(sas_vars(f)$name, sas)       # names as stored
   expect_identical(x$.if, c(1.5, 2.5, NA))
   expect_identical(x$.NA, c("a", "b", ""))
   expect_identical(x$If, c(4, 5, 6))                 # "If" is not reserved
   # cols takes SAS names, R names or a mix; the result has the R names
   want <- x[, c(".if", "._TYPE_", "wt")]
-  expect_identical(fread_sas(f, cols = c("if", "_TYPE_", "wt")), want)
-  expect_identical(fread_sas(f, cols = c(".if", "._TYPE_", "wt")), want)
-  expect_identical(fread_sas(f, cols = c("if", "._TYPE_", "wt")), want)
-  expect_error(fread_sas(f, cols = c("if", ".if")), "same variable twice")
-  expect_error(fread_sas(f, cols = c("._x", "nope")), "not in file: ._x, nope")
+  expect_identical(fread_chr(f, cols = c("if", "_TYPE_", "wt")), want)
+  expect_identical(fread_chr(f, cols = c(".if", "._TYPE_", "wt")), want)
+  expect_identical(fread_chr(f, cols = c("if", "._TYPE_", "wt")), want)
+  expect_error(fread_chr(f, cols = c("if", ".if")), "same variable twice")
+  expect_error(fread_chr(f, cols = c("._x", "nope")), "not in file: ._x, nope")
   # the rule itself, including every reserved word
   expect_identical(cdcanthro:::sb_r_names(c("_a", "a_", "else", "Else", "NaN", "x")),
                    c("._a", "a_", ".else", "Else", ".NaN", "x"))
@@ -172,7 +185,7 @@ test_that("the example file matches the NHanes rows it was made from", {
   expect_identical(attr(x$wt, "label"), "Weight (kg)")
   expect_null(attr(fread_sas(example_file(), labels = FALSE)$wt, "label"))
 
-  v <- sas7bdat_vars(example_file())
+  v <- sas_vars(example_file())
   expect_identical(v$name, names(d))
   expect_identical(unique(v$type), "double")
   expect_identical(attr(v, "rows"), 500)
@@ -250,6 +263,93 @@ test_that("damaged files give 'corrupt file' errors", {
   expect_error(fread_sas(g), "corrupt file")
   g <- tempfile(); writeBin(bytes[1:2000], g)
   expect_error(fread_sas(g), "corrupt file")
+})
+
+# Rearrange the pages of a 64-bit little-endian file. `order` gives the pages
+# (1-based) of the new file; NA inserts an index page (type 0x8000) filled
+# with bytes that would be nonsense if read as metadata.
+repage <- function(src, order) {
+  b <- readBin(src, "raw", file.size(src))
+  i4 <- function(o) readBin(b[o + 1:4], "integer", size = 4, endian = "little")
+  a1 <- if (b[36] == as.raw(0x33)) 4 else 0
+  hdr <- i4(196 + a1); ps <- i4(200 + a1)
+  stopifnot(b[33] == as.raw(0x33), b[38] == as.raw(1))
+  index <- rep(as.raw(0xff), ps)
+  index[33:34] <- as.raw(c(0x00, 0x80))
+  head <- b[seq_len(hdr)]
+  head[204 + a1 + 1:4] <- le_bytes(length(order), 4)          # page count
+  pages <- lapply(order, function(k)
+    if (is.na(k)) index else b[hdr + (k - 1) * ps + seq_len(ps)])
+  f <- tempfile(fileext = ".sas7bdat")
+  writeBin(c(head, unlist(pages)), f)
+  f
+}
+n_pages <- function(f) cdcanthro:::sb_meta(f)$page_count
+
+test_that("index pages are skipped, wherever they are", {
+  f <- example_file()
+  ref <- fread_sas(f)
+  n <- n_pages(f)
+  for (o in list(c(1:n, NA), c(1:n, NA, NA), c(1:3, NA, 4:n), c(1, NA, 2:n),
+                 c(NA, 1:n))) {
+    g <- repage(f, o)
+    expect_identical(fread_sas(g), ref)
+    expect_identical(fread_sas(g, batch_mb = 0.001), ref)
+    if (requireNamespace("haven", quietly = TRUE))
+      expect_equal(haven::read_sas(g), ref, ignore_attr = TRUE)
+  }
+})
+
+test_that("compressed files with index pages are decoded", {
+  skip_if_not_installed("haven")
+  skip_if_not("compress" %in% names(formals(haven::write_sas)),
+              "haven::write_sas() cannot write compressed files")
+  d <- data.frame(id = sprintf("id%06d", 1:30000), x = as.numeric(1:30000),
+                  blank = rep_len(c("", "abc"), 30000))
+  methods <- c(char = "RLE", binary = "RDC")
+  for (k in names(methods)) {
+    cm <- methods[[k]]
+    f <- tempfile(fileext = ".sas7bdat")
+    suppressWarnings(haven::write_sas(d, f, compress = k))
+    n <- n_pages(f)
+    expect_gt(n, 5)
+    for (o in list(1:n, c(1:n, NA), c(1:2, NA, 3:n, NA, NA))) {
+      g <- repage(f, o)
+      expect_identical(attr(sas_vars(g), "compression"), cm)
+      expect_silent(x <- fread_chr(g, fallback = FALSE))
+      expect_equal(as.data.frame(x), d, ignore_attr = TRUE)
+      expect_equal(as.data.frame(fread_chr(g, n_max = 7, batch_mb = 0.001)),
+                   d[1:7, ], ignore_attr = TRUE)
+      expect_identical(sas_vars(g)$name, names(d))
+    }
+  }
+})
+
+test_that("metadata pages after, or among, the data pages are found", {
+  skip_if_not_installed("haven")
+  d <- as.data.frame(matrix(as.numeric(1:75000), 50, 1500))
+  for (k in seq_along(d)) attr(d[[k]], "label") <- paste("Label", k)
+  f <- tempfile(fileext = ".sas7bdat")
+  suppressWarnings(haven::write_sas(d, f))
+  ref <- fread_sas(f)
+  expect_identical(attr(ref$V1500, "label"), "Label 1500")
+  n <- n_pages(f)
+  b <- readBin(f, "raw", file.size(f))
+  m <- cdcanthro:::sb_meta(f)
+  type <- vapply(seq_len(n), function(k)
+    as.integer(b[m$hdr_len + (k - 1) * m$page_size + 34]), 1L)
+  meta <- which(type %in% c(0L, 2L)); data <- which(type == 1L)
+  expect_gt(length(meta), 1); expect_gt(length(data), 2)
+  first <- head(meta, -1); last <- tail(meta, 1)
+  for (o in list(c(first, data, last), c(first, data, last, NA),
+                 c(first, head(data, -1), last, tail(data, 1)),
+                 c(first, data[1], last, NA, data[-1]))) {
+    g <- repage(f, o)
+    x <- fread_sas(g)
+    expect_equal(haven::read_sas(g), x, ignore_attr = TRUE)
+    # The page moved can also hold a few rows, which then come later.
+    expect_equal(x[order(x$V1), ], ref)
+  }
 })
 
 # ---- 4. the C++ routine's own checks --------------------------------------
@@ -420,7 +520,7 @@ test_that("results agree with haven::read_sas()", {
   for (f in c(example_file(), sas_fixture(c("test1.sas7bdat", "test7.sas7bdat",
               "test10.sas7bdat", "test13.sas7bdat", "airline.sas7bdat",
               "cars.sas7bdat", "datetime.sas7bdat", "zero_rows.sas7bdat")))) {
-    x <- fread_sas(f)
+    x <- fread_chr(f)
     h <- haven::read_sas(f)
     expect_identical(names(x), names(h), label = basename(f))
     for (v in names(h)) {
@@ -535,7 +635,7 @@ test_that("factor_max gives the same factors as converting afterwards", {
   for (f in sas_fixture(c("test1.sas7bdat", "test10.sas7bdat",
                           "test13.sas7bdat", "load_log.sas7bdat",
                           "names.sas7bdat", "zero_rows.sas7bdat"))) {
-    x <- fread_sas(f)
+    x <- fread_chr(f)
     for (mx in c(1, 3, 100)) for (b in c(0.01, 64))
       expect_equal(fread_sas(f, factor_max = mx, batch_mb = b),
                    as_factors(x, mx), tolerance = 0,
@@ -545,8 +645,13 @@ test_that("factor_max gives the same factors as converting afterwards", {
   y <- fread_sas(sas_fixture("load_log.sas7bdat"), factor_max = 100)
   expect_identical(nrow(y), 2088L)
   expect_true(any(vapply(y, is.factor, NA)) && any(vapply(y, is.character, NA)))
-  # off by default
-  expect_false(any(vapply(fread_sas(sas_fixture("test1.sas7bdat")), is.factor, NA)))
+# the default is 10, and 0 turns factors off
+  f <- sas_fixture("load_log.sas7bdat")
+  x <- fread_sas(f)
+  expect_identical(x, fread_sas(f, factor_max = 10))
+  expect_equal(x, as_factors(fread_chr(f), 10), tolerance = 0)
+  expect_true(any(vapply(x, is.factor, NA)) && any(vapply(x, is.character, NA)))
+  expect_false(any(vapply(fread_chr(f), is.factor, NA)))
 })
 
 test_that("the limit is exact, also when it is passed on the last row", {
@@ -578,12 +683,45 @@ test_that("the limit is exact, also when it is passed on the last row", {
 
 test_that("factor_max also applies to files read with haven", {
   skip_if_not_installed("haven")
-  suppressMessages(x <- fread_sas(sas_fixture("test2.sas7bdat"), factor_max = 100))
-  y <- fread_sas(sas_fixture("test1.sas7bdat"), factor_max = 100)
+  f <- sas_fixture("test1.sas7bdat")
+  suppressMessages(x <- cdcanthro:::sb_fallback(f, NULL, Inf, "a test", TRUE,
+                                                100L))
+  y <- fread_sas(f, factor_max = 100)
   expect_true(any(vapply(x, is.factor, NA)))
   # haven's own metadata: format.sas and width up to 2.5, haven_meta from 2.6
   expect_equal(as.data.frame(x), as.data.frame(y),
                ignore_attr = c("format.sas", "width", "haven_meta"))
+})
+
+test_that("dates and labels also apply to files read with haven", {
+  skip_if_not_installed("haven")
+  plain <- sas_fixture("test1.sas7bdat")
+  extra <- c("format.sas", "width", "haven_meta")  # haven's own attributes
+  n_dates <- function(x)
+    sum(vapply(x, inherits, NA, c("Date", "POSIXct", "difftime")))
+  expect_gt(n_dates(fread_sas(plain)), 0)
+  for (dt in c(TRUE, FALSE)) for (lb in c(TRUE, FALSE)) {
+    suppressMessages(x <- cdcanthro:::sb_fallback(plain, NULL, Inf, "a test",
+                                                  TRUE, 10L, dt, lb))
+    y <- fread_sas(plain, dates = dt, labels = lb)
+    expect_equal(as.data.frame(x), as.data.frame(y), ignore_attr = extra)
+    expect_identical(n_dates(x) > 0, dt)
+  }
+  # each kind of date, with and without its label
+  f <- sas_fixture("datetime.sas7bdat")
+  fb <- function(...) suppressMessages(
+    cdcanthro:::sb_fallback(f, NULL, Inf, "a test", TRUE, 0L, ...))
+  expect_equal(as.data.frame(fb(dates = FALSE)),
+               as.data.frame(fread_sas(f, dates = FALSE)), ignore_attr = extra)
+  t <- structure(c(3600, NA), units = "secs", class = c("hms", "difftime"),
+                 label = "Time")
+  expect_identical(cdcanthro:::sb_undate(t),
+                   structure(c(3600, NA), label = "Time"))
+  # labels, on a file that has them
+  f <- sas_fixture("cars.sas7bdat")
+  has <- function(x) any(vapply(x, function(z) !is.null(attr(z, "label")), NA))
+  expect_true(has(fb()))
+  expect_false(has(fb(labels = FALSE)))
 })
 
 test_that("the C++ factor code checks its arguments", {
@@ -614,4 +752,221 @@ test_that("the C++ factor code checks its arguments", {
   expect_error(recode(list(c(1L, 3L) + 0L), list(1:2)), "out of range")
   expect_error(recode(list(c(1L, NA) + 0L), list(1:2)), "out of range")
   expect_error(recode(list(1L), list()), "invalid recode arguments")
+})
+
+# ---- 9. Compressed files ------------------------------------------------------
+
+# A one-page, 32-bit little-endian file body (no header) holding one
+# subheader: `data` at byte 512, with pointer codes `comp` and `type`.
+# Passed straight to the C routine that finds and decompresses rows.
+inflate_page <- function(data, comp = 4L, type = 1L, n_sub = 1L, off = 512L,
+                         len = length(data), page_type = 0L, ps = 1024L) {
+  p <- raw(ps)
+  le <- function(x, size) writeBin(as.integer(x), raw(), size = size,
+                                   endian = "little")
+  p[17:18] <- le(page_type, 2)
+  p[21:22] <- le(n_sub, 2)
+  p[25:28] <- le(off, 4)
+  p[29:32] <- le(len, 4)
+  p[33] <- as.raw(comp)
+  p[34] <- as.raw(type)
+  i <- off + seq_along(data)
+  p[i[i <= ps]] <- data[i <= ps]
+  p
+}
+inflate <- function(data, row_len, method = "RLE", started = FALSE,
+                    max_rows = 10, ps = 1024L, ...) {
+  .Call(cdcanthro:::C_sas7bdat_inflate, inflate_page(data, ps = ps, ...), as.double(ps),
+        c(0L, 0L), as.double(row_len), match(method, c("RLE", "RDC")),
+        as.double(max_rows), started, 1L, 1L)
+}
+# The decompressed row, or the status code if there is none.
+unpack <- function(...) {
+  z <- inflate(...)
+  if (z$status != 0L) return(z$status)
+  z$block[seq_len(length(z$block) / max(z$n, 1))]
+}
+rb <- function(...) as.raw(c(...))
+txt <- function(x) charToRaw(x)
+
+test_that("each RLE command decodes as ReadStat, pandas and Parso agree", {
+  expect_identical(unpack(rb(0x80, 0x41), 1), txt("A"))           # copy 1
+  expect_identical(unpack(c(rb(0x82), txt("xyz")), 3), txt("xyz"))  # copy 3
+  for (hi in 8:11) {                                              # copy 1-64
+    n <- 1 + 16 * (hi - 8) + 5
+    expect_identical(unpack(c(rb(hi * 16 + 5), as.raw(1:n)), n), as.raw(1:n))
+  }
+  long <- as.raw(rep_len(1:200, 64 + 3 + 256))                   # copy 64+
+  expect_identical(unpack(c(rb(0x01, 3), long), length(long)), long)
+  big <- as.raw(rep_len(1:250, 4096 + 64 + 2))                    # copy 4160+
+  expect_identical(unpack(c(rb(0x10, 2), big), length(big), ps = 8192L), big)
+  expect_identical(unpack(rb(0x40, 2, 0x58), 20), as.raw(rep(0x58, 20)))
+  expect_identical(unpack(rb(0x51, 1), 274), as.raw(rep(0x40, 274)))  # @
+  expect_identical(unpack(rb(0x60, 0), 17), as.raw(rep(0x20, 17)))    # blank
+  expect_identical(unpack(rb(0x70, 3), 20), raw(20))                  # NUL
+  expect_identical(unpack(rb(0xC2, 0x07), 5), as.raw(rep(7, 5)))      # byte
+  expect_identical(unpack(rb(0xD1), 3), as.raw(rep(0x40, 3)))
+  expect_identical(unpack(rb(0xE0), 2), txt("  "))
+  expect_identical(unpack(rb(0xF4), 6), raw(6))
+  # a row of several commands
+  expect_identical(unpack(c(rb(0x81), txt("ab"), rb(0xE1, 0xC0, 0x2A)), 8),
+                   txt("ab   ***"))
+})
+
+test_that("RLE commands the readers disagree on, and bad rows, go to haven", {
+  expect_identical(unpack(rb(0x20, 1), 97), 9L)       # ReadStat: copy 96+
+  expect_identical(unpack(rb(0x30, 1), 10), 9L)       # unknown to all
+  expect_identical(unpack(rb(0x41, 2, 0x58), 20), 9L) # length rule differs
+  expect_identical(unpack(c(rb(0x82), txt("xy")), 3), 8L)    # input runs out
+  expect_identical(unpack(c(rb(0x82), txt("xyz")), 4), 8L)   # too short
+  expect_identical(unpack(c(rb(0x82), txt("xyz")), 2), 8L)   # too long
+  expect_identical(unpack(c(rb(0x83), txt("xyz")), 4), 8L)   # input runs out
+  expect_identical(unpack(rb(0xC2), 5), 8L)                  # no byte to repeat
+  expect_identical(unpack(rb(0x40, 2), 20), 8L)
+  expect_identical(unpack(rb(0x00), 64), 8L)
+  expect_identical(unpack(c(rb(0xE0), rb(0)), 2), 8L)        # bytes left over
+})
+
+test_that("each RDC command decodes as ReadStat, pandas and Parso agree", {
+  lit <- txt("abcdefghijklmnop")
+  expect_identical(unpack(c(rb(0, 0), lit), 16, "RDC"), lit)        # literals
+  expect_identical(unpack(rb(0x80, 0, 0x02, 0x5A), 5, "RDC"),       # run 3-18
+                   txt("ZZZZZ"))
+  expect_identical(unpack(rb(0x80, 0, 0x11, 0x02, 0x5A), 52, "RDC"),  # 19+
+                   as.raw(rep(0x5A, 1 + 2 * 16 + 19)))
+  # "abc" then a 3-byte copy from 3 back: "abcabc"
+  expect_identical(unpack(c(rb(0x10, 0), txt("abc"), rb(0x30, 0)), 6, "RDC"),
+                   txt("abcabc"))
+  # 20 literals, then a 16-byte copy (long form) from 19 back
+  l20 <- as.raw(65:84)
+  expect_identical(
+    unpack(c(rb(0, 0), l20[1:16], rb(0x08, 0), l20[17:20], rb(0x20, 1, 0)), 36,
+           "RDC"),
+    c(l20, l20[2:17]))
+})
+
+test_that("RDC copies the readers disagree on, and bad rows, go to haven", {
+  # a 4-byte copy from 3 back overlaps its own output
+  expect_identical(unpack(c(rb(0x10, 0), txt("abc"), rb(0x40, 0)), 7, "RDC"), 9L)
+  # a copy from before the start of the row
+  expect_identical(unpack(c(rb(0x10, 0), txt("abc"), rb(0x31, 0)), 6, "RDC"), 8L)
+  expect_identical(unpack(rb(0, 0), 1, "RDC"), 8L)          # control word only
+  expect_identical(unpack(rb(0), 1, "RDC"), 8L)             # half a word
+  expect_identical(unpack(c(rb(0, 0), txt("ab")), 3, "RDC"), 8L)
+  expect_identical(unpack(c(rb(0, 0), txt("ab")), 1, "RDC"), 8L)
+  expect_identical(unpack(rb(0x80, 0, 0x02), 5, "RDC"), 8L) # run without byte
+})
+
+test_that("rows stored uncompressed, metadata, and unusual pointers", {
+  row <- txt("xyzw1234")
+  expect_identical(unpack(row, 8, comp = 0L), row)          # uncompressed row
+  expect_identical(inflate(row, 9, comp = 0L)$status, 7L)   # wrong length
+  expect_identical(inflate(row, 8, comp = 0L, type = 0L)$status, 6L)
+  # a metadata subheader (row size signature) is skipped, before any row...
+  meta <- c(rb(0xF7, 0xF7, 0xF7, 0xF7), raw(20))
+  z <- inflate(meta, 8, comp = 0L)
+  expect_identical(c(z$status, z$n_found), c(0, 0))
+  # ... but not once rows have begun on a page that has rows
+  expect_identical(inflate(meta, 8, comp = 0L, started = TRUE)$status, 0L)
+  for (cd in c(2L, 3L, 5L, 6L, 9L, 13L))                    # moved, deleted
+    expect_identical(inflate(row, 8, comp = cd)$status, 4L)
+  expect_identical(inflate(rb(0x81, 1, 2), 2, type = 0L)$status, 6L)
+  expect_identical(inflate(row, 8, page_type = 0x0080)$status, 1L)
+  expect_identical(inflate(row, 8, page_type = 0x0200)$status, 2L)
+  expect_identical(inflate(row, 8, page_type = 0x0300)$status, 3L)
+  expect_identical(inflate(row, 8, page_type = 0x9000)$n_found, 0)  # skipped
+  expect_identical(inflate(row, 8, comp = 1L)$n_found, 0)           # truncated
+  expect_error(inflate(row, 8, off = 1020L), "corrupt file")
+  expect_error(inflate(raw(0), 8, off = 10L, len = 8L), "corrupt file")
+  expect_error(inflate(row, 8, n_sub = 90L), "corrupt file")
+  # max_rows: rows beyond it are counted but not decompressed
+  z <- inflate(rb(0x80, 0x41), 1, max_rows = 0)
+  expect_identical(c(z$n, z$n_found), c(0, 1))
+})
+
+test_that("the C routine checks its arguments", {
+  p <- inflate_page(rb(0x80, 0x41))
+  call <- function(pages = p, ps = 1024, fmt = c(0L, 0L), rl = 1, m = 1L,
+                   mx = 1, st = FALSE, rpv = 1L)
+    .Call(cdcanthro:::C_sas7bdat_inflate, pages, ps, fmt, rl, m, mx, st, rpv, 1L)
+  expect_identical(call()$status, 0L)
+  expect_error(call(pages = 1:3), "raw")
+  expect_error(call(pages = p[1:1000]), "whole pages")
+  expect_error(call(ps = 100), "page size")
+  expect_error(call(rl = 0), "row length")
+  expect_error(call(rl = 2^25), "row length")
+  expect_error(call(fmt = c(2L, 0L)), "fmt")
+  expect_error(call(m = 3L), "method")
+  expect_error(call(mx = NA_real_), "max_rows")
+  expect_error(call(st = NA), "started")
+  expect_error(call(rpv = 0L), "rows_per_vpage")
+})
+
+# Byte positions in test2.sas7bdat (32-bit little-endian, RLE), read from the
+# file rather than hard-coded: the subheader pointers on the first page.
+comp_layout <- function(f) {
+  h <- readBin(f, "raw", 1024)
+  i32 <- function(b, o) readBin(b[o + 1:4], "integer", size = 4, endian = "little")
+  hl <- i32(h, 196); ps <- i32(h, 200)
+  p <- readBin(f, "raw", hl + ps)[hl + seq_len(ps)]
+  n <- readBin(p[21:22], "integer", size = 2, signed = FALSE, endian = "little")
+  ptr <- 24 + 12 * (seq_len(n) - 1)
+  d <- data.frame(ptr = hl + ptr, off = hl + vapply(ptr, function(o) i32(p, o), 1L),
+                  len = vapply(ptr, function(o) i32(p, o + 4), 1L),
+                  comp = as.integer(p[ptr + 9]))
+  d$sig <- vapply(seq_len(n), function(k)
+    if (d$len[k] >= 4) i32(readBin(f, "raw", d$off[k] + 4), d$off[k]) else NA, 1L)
+  attr(d, "page") <- hl
+  d
+}
+
+test_that("compressed files that are unusual or damaged go to haven", {
+  f <- sas_fixture("test2.sas7bdat")
+  d <- comp_layout(f)
+  rows <- d[d$comp == 4L, ]
+  expect_identical(nrow(rows), 10L)
+  goes_to_haven <- function(g, why) {
+    expect_error(fread_sas(g, fallback = FALSE), why)
+    expect_error(fread_sas(g, fallback = FALSE), "read it with haven")
+  }
+  # a row marked deleted, or moved (pointer codes 5 and 2)
+  for (cd in c(5L, 2L))
+    goes_to_haven(patch_file(f, rows$ptr[3] + 8, as.raw(cd), as.raw(4)),
+                  "moved, deleted")
+  # one compressed byte too few: the row no longer decompresses exactly
+  len3 <- writeBin(rows$len[3] - 1L, raw(), size = 4, endian = "little")
+  goes_to_haven(patch_file(f, rows$ptr[3] + 4, len3), "did not decompress")
+  # the header promises one row more than the file holds
+  rs <- d[which(d$sig == -134744073L), ]
+  n_at <- rs$off + 6 * 4
+  goes_to_haven(patch_file(f, n_at, writeBin(11L, raw(), size = 4,
+                                             endian = "little"),
+                           writeBin(10L, raw(), size = 4, endian = "little")),
+                "10 rows were found but the header says 11")
+  # ... but reading fewer rows than that does not need the count
+  g <- patch_file(f, n_at, writeBin(11L, raw(), size = 4, endian = "little"))
+  expect_identical(fread_sas(g, n_max = 5),
+                   fread_sas(sas_fixture("test1.sas7bdat"), n_max = 5))
+  # the first page flagged as holding deleted rows
+  pt <- attr(d, "page") + 16
+  goes_to_haven(patch_file(f, pt, as.raw(0x80), as.raw(0)), "deleted rows")
+  # an unknown compression method
+  b <- readBin(f, "raw", file.size(f))
+  at <- grepRaw("SASYZCRL", b) - 1
+  g <- patch_file(f, at, charToRaw("SASYZCRX"))
+  expect_match(attr(sas_vars(g), "unsupported"), "does not recognize")
+  goes_to_haven(g, "does not recognize")
+  # with haven installed, the file is read by haven, with a message
+  skip_if_not_installed("haven")
+  g <- patch_file(f, rows$ptr[3] + 4, len3)
+  expect_message(try(fread_sas(g), silent = TRUE), "reading it with haven")
+})
+
+test_that("compressed files agree with haven, when haven is installed", {
+  skip_if_not_installed("haven")
+  for (f in c("test2.sas7bdat", "test14.sas7bdat")) {
+    x <- fread_chr(sas_fixture(f), fallback = FALSE)
+    h <- haven::read_sas(sas_fixture(f))
+    expect_equal(as.data.frame(x), as.data.frame(h), ignore_attr = TRUE)
+  }
 })

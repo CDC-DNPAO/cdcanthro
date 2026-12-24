@@ -34,10 +34,9 @@ in very large (eg, 100 M records) datasets.
 `fread_sas()` ("fast read SAS") reads SAS data files (.sas7bdat) into a
 data.table using compiled C++. The function can also use OpenMP multihreading for
 numeric variable and it is possible to convert SAS character variable to factors with the
-factor_max argument. Factors are read much faster than are character variables. For numeric data `fread_sas`is many times faster than `haven::read_sas()`. 
+factor_max argument. Factors are read much faster than are character variables. `fread_sas`is many times faster than `haven::read_sas()` for numeric data
 
-Use of AI. Parts of cdcanthro, including all the code for fread_sas(), were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman reviewed the changes and is responsible for the package. Results are tested against the CDC SAS program, the WHO anthro package and haven; see ?fread_sas for details. Claude was also used to improve the performance of cdc_z() and
-who_z().
+Use of AI. Parts of cdcanthro, including all the code for `fread_sas()`, were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman reviewed the changes and is responsible for the package. Results are tested against the CDC SAS program, the WHO anthro package and haven; `fread_sas` was tested on numerous sas7bdat datasets. Claude was also used to greatly improve the performance of `cdc_z()` and `who_z()`.
 
 ## Installation
 
@@ -53,8 +52,8 @@ Development version from GitHub:
 # install.packages("remotes")
 remotes::install_github("CDC-DNPAO/cdcanthro")
 ```
-Multithreading works without any setup on Windows and Linux, and on macOS with
-R 4.3 or later and packages from CRAN; see [Multithreading](#multithreading)
+Multi-threading works without any setup on Windows and Linux, and on macOS with
+R 4.3 or later and packages from CRAN; see [Multi-threading](#multi-threading)
 for details.
 
 ## Usage
@@ -178,12 +177,12 @@ on a sample of children's measurements (`tests/testthat/fixtures/sas_cdc.csv`).
 citation("cdcanthro")
 ```
 
-## Multithreading
+## Multi-threading
 
 Starting with version 0.7.0, `cdc_z()` computes percentiles with a small
 compiled routine that runs in parallel with OpenMP. Results are identical for
 any number of threads; only speed differs. With a 27-million-row dataset on an
-M6 Mac mini, multithreading saves about 0.5 seconds.
+M6 Mac mini, multi-threading saves about 0.5 seconds.
 
 The number of threads follows `data.table::getDTthreads()` and can be changed
 with `data.table::setDTthreads()`.

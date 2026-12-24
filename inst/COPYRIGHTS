@@ -1,0 +1,66 @@
+fread_sas() and sas_vars() (R/read_sas7bdat.R and src/sas7bdat.cpp) were
+written for cdcanthro. SAS does not publish the sas7bdat format, and these
+functions were written using the following open-source readers as guides;
+some of their tables and rules follow those readers closely.
+
+* ReadStat, by Evan Miller and contributors, https://github.com/WizardMac/ReadStat
+  (MIT License, below): the file layout, including deleted-row bitmaps and
+  amended metadata pages; the rules for decompressing rows (RLE and RDC);
+  and the table of text encodings.
+
+* haven, https://github.com/tidyverse/haven (MIT License, below): the lists
+  of SAS date, time and datetime formats (haven's src/datetime.cpp).
+
+* pandas, https://github.com/pandas-dev/pandas (BSD 3-Clause License): the
+  file layout and the rules for decompressing rows. The SAS test files in
+  tests/testthat/fixtures/sas7bdat come from pandas; their license is in the
+  README there.
+
+* Parso, by EPAM Systems, https://github.com/epam/parso (Apache License 2.0):
+  consulted for the rules for decompressing rows.
+
+----------------------------------------------------------------------------
+ReadStat
+
+Copyright (c) 2013-2016 Evan Miller (except where otherwise noted)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+----------------------------------------------------------------------------
+haven
+
+Copyright (c) 2023 haven authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
