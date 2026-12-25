@@ -17,7 +17,6 @@
 #   normalize_sex()         sex codes -> 1L (boys) / 2L (girls) / NA
 #   num_col()               measurement column -> numeric
 #   set_nonpositive_na()    zero and negative measurements -> NA
-#   ref_index_lookup()      row index into a reference table, and rc()
 #   ref_match_lookup()      each child's row in a reference table, and rc()
 #   restore_input_type()    convert the result back to the input's class
 
@@ -147,7 +146,8 @@ normalize_sex <- function(sx, sex_code = 1:2) {
 # median length/height is also > 65 cm. In the WHO standard, +3 SD length at
 # 72 days is about 65 cm, so if the median is >65, the sample is unlikely
 # to be 0-72 days.
-# If nrows > 100 000, calculated median for 1e5 even spaced rows
+# With more than n_check (50,000) rows, medians are taken over n_check evenly
+# spaced rows.
 check_units <- function(age, unit = c("months", "days"), ht = NULL,
                         n_check = 5e4L) {
   unit <- match.arg(unit)
@@ -231,39 +231,6 @@ set_nonpositive_na <- function(data, cols) {
       data.table::set(data, i = i, j = j, value = rep(NA_real_, length(i)) )
   }
   invisible(data)
-}
-
-# ref_index_lookup:
-# Look up each row of `work` in a reference table by index, not by a join.
-#
-# idx[i] is the row of `ref` whose keys (sex, age) match work[i], or NA when
-# there is no match (age outside the reference range, unrecognized sex,
-# missing age). Nothing is re-sorted, so idx[i] always belongs to work[i].
-#
-# rc(col) returns ref[[col]][idx]: one reference value per row of `work`,
-# NA where idx is NA, which is what makes those children's z-scores NA.
-# Pulling one column at a time avoids building an n-row copy of the
-# reference table, and columns for measurements not supplied are never
-# touched. rc() keeps `ref` and `idx` from this call (a closure), so the
-# caller passes only the column name: rc("wm"), rc("wei_l"), ...
-#
-# idx has exactly nrow(work) elements only if `ref` has one row per key;
-# duplicated keys would misalign every result, so that is an error.
-# Used by both cdc_z() and who_z().
-ref_index_lookup <- function(ref, work, on) {
-  idx <- ref[work, on = on, which = TRUE]
-  if (length(idx) != nrow(work)) {
-    stop(
-      "Reference lookup returned ", length(idx),
-      " indices for ", nrow(work),
-      " rows; reference table may contain duplicate join keys.",
-      call. = FALSE
-    )
-  }
-  list(
-    idx = idx,
-    rc  = function(col) ref[[col]][idx]
-  )
 }
 
 # ---- reference match lookup ------------------------------------------------------

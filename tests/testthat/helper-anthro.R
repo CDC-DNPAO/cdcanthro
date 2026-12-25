@@ -8,7 +8,7 @@
 # The tables live in data/ (lazy data). Reference grids, checked in
 # test-reference-data.R:
 #   cdc_ref_data: per sex, ages 23.5, 24.5, 25.5, ..., 239.5, 240.0 months
-#   who_ref_data: per sex, 'forage' agedays 0:1856; 'forlen' 45-110 cm by 0.01
+#   who_ref_data: per sex, 'forage' agedays 0:1856; 'forlen' 45-110 cm by 0.1
 
 # Reference table from data/ (same as cdcanthro::cdc_ref_data).
 ref_table <- function(name) as.data.frame(getExportedValue("cdcanthro", name))

@@ -8,7 +8,7 @@
 `cdcanthro` calculates sex- and age-standardized z-scores, percentiles and
 related metrics for weight, height (or length), BMI and head circumference
 in children, using the LMS (lambda-mu-sigma) method and the reference
-tables of the CDC Growth Charts and the WHO Child Growth Standards. In addition to the growth chart functions, the fread_sas() function is 5 - to 10-times faster than haven::read_sas() for reading sas7bdat files. See ?fread_sas
+tables of the CDC Growth Charts and the WHO Child Growth Standards. In addition to the growth chart functions, the `fread_sas()` function is 5 to 10 times faster than `haven::read_sas()` for reading many sas7bdat files. See `?fread_sas`.
 
 Three growth chart functions:
 
@@ -35,7 +35,7 @@ in very large (eg, 100 M records) datasets.
 data.table using compiled C++. The function can also use OpenMP multi-threading for
 numeric variables and SAS character variables are converted to factors with the
 factor_levels argument. Character variables with values that repeat, such as IDs, are also read quickly. 
-`fread_sas()` is more than 10 times faster than `haven::read_sas()` for numeric data.
+`fread_sas()` is about 10 times faster than `haven::read_sas()` for numeric data.
 
 Use of AI. Parts of cdcanthro, including all the code for `fread_sas()`, 
 were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman 
@@ -190,10 +190,12 @@ citation("cdcanthro")
 
 ## Multi-threading
 
-Starting with version 0.7.0, `cdc_z()` computes percentiles with a small
-compiled routine that runs in parallel with OpenMP. Results are identical for
-any number of threads; only speed differs. With a 27-million-row dataset on an
-M6 Mac mini, multi-threading saves about 0.5 seconds.
+`cdc_z()` and `who_z()` compute z-scores, and `cdc_z()` also computes
+percentiles, with compiled routines that run in parallel with OpenMP.
+`fread_sas()` uses several threads to read the file and to decode numeric
+variables and factors. Results are identical for any number of threads; only
+speed differs. For `cdc_z()` with a 27-million-row dataset on an M6 Mac mini,
+multi-threading saves about 0.5 seconds.
 
 The number of threads follows `data.table::getDTthreads()` and can be changed
 with `data.table::setDTthreads()`.

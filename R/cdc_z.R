@@ -241,8 +241,7 @@ cdc_z <- function(data,
   # Look up each child's row of ref_data by (sex, age), by matching rather than
   # a join. rc("wm") then returns the reference median weight for every row
   # of `work` (NA where there is no match, e.g. age outside 24 to < 240).
-  # see ref_index_match in utils-anthro.R for more info
-  # ref_idx <- ref_index_lookup(ref_data, work, on = c(sexn = "sex_n", "age"))
+  # See ref_match_lookup() in utils-anthro.R for more information.
   ref_idx <- ref_match_lookup(ref_data, "age",     work$sex_n, work$age)
   rc      <- ref_idx$rc
   idx     <- ref_idx$idx

@@ -1,7 +1,7 @@
 \name{fread_sas}
 \alias{fread_sas}
 \alias{sas_vars}
-\title{Fast Read of SAS Data Files (.sas7bdat)}
+\title{Fast Read of SAS .sas7bdat Data Files}
 \description{
 \code{fread_sas} is a fast reader for SAS data: it reads a SAS data file
 (\code{.sas7bdat}) into a \code{data.table}. Many datasets with weight, height, and
@@ -124,25 +124,32 @@ character values become \code{""}.
 Speed: \code{fread_sas} is particularly fast for data sets made up mainly
 of numeric variables. Numbers are decoded a whole column at a time, by
 several threads, whereas text must be turned into R strings one value at a
-time, on one thread. Timings for a file of 2 million rows, against
-\code{haven::read_sas} (haven 2.5.4), with \code{fread_sas} on one thread:
+time, on one thread. Timings for files of 2 million rows, against
+\code{haven::read_sas} (haven 2.6.0), with \code{fread_sas} on one thread
+and \code{factor_levels = 0}:
 \tabular{lrrr}{
   \strong{Per column} \tab \strong{haven} \tab \strong{fread_sas} \tab \strong{Faster}\cr
-  Numeric \tab 0.21 s \tab 0.01--0.02 s \tab 10--20 times\cr
-  Character, 3 distinct values \tab 0.44 s \tab 0.07 s \tab 6 times\cr
-  Character, all values distinct \tab 1.42 s \tab 0.95 s \tab 1.5 times\cr
+  Numeric \tab 0.32 s \tab 0.04 s \tab 9 times\cr
+  Character, 3 distinct values \tab 0.63 s \tab 0.10 s \tab 7 times\cr
+  Character, all values distinct \tab 3.3 s \tab 2.3 s \tab 1.5 times\cr
 }
-So 9 numeric variables took 2.0 s with haven and 0.2 s with
-\code{fread_sas} (0.15 s with 2 threads), while the same file with a
-2-million-value character ID as well took 4.7 s and 2.2 s. Unneeded character
-variables can be omitted with \code{cols}. (Absolute times depend on the computer;
-these are from a 2-core Linux machine.)
+So 9 numeric variables took 2.9 s with haven and 0.3 s with
+\code{fread_sas}, while the same file with a 2-million-value character ID
+as well took 6.5 s and 1.9 s. Unneeded character variables can be omitted
+with \code{cols}. (Absolute times depend on the computer; these are from a
+2-core Linux machine.)
 
-Compressed files: a 2-million-row file with 10 numeric and 3 character
-variables took 9.5 s (\code{COMPRESS=CHAR}) and 10.8 s
-(\code{COMPRESS=BINARY}) with haven, and 2.1 s and 2.0 s with
-\code{fread_sas} (2 threads); its 10 numeric variables alone took about 5 s
-with haven and 0.6 s with \code{fread_sas}.
+On an M6 Mac mini, reading a sas7bdat file with 2.6 million rows, 60 numeric
+and 56 character variables took 50 s with \code{haven::read_sas}, 4 s with
+\code{fread_sas(data, nthreads = 1, factor_levels = 0)}, and 2 s with
+\code{fread_sas(data, nthreads = 8, factor_levels = 10)}; these times
+include reading from disk.
+
+Files compressed by SAS: a 2-million-row file with 10 numeric and 3 character
+variables took 7.9 s (\code{COMPRESS=CHAR}) and 8.8 s
+(\code{COMPRESS=BINARY}) with haven, and 2.7 s and 2.8 s with
+\code{fread_sas} (2 threads); its 10 numeric variables alone took 3.2 s and
+3.6 s with haven and 0.4 s and 0.5 s with \code{fread_sas}.
 
 The performance of fread_sas can be substantially improved by keeping
 only the subset of SAS character variables that are needed for an analysis.
@@ -166,12 +173,7 @@ value is the level \code{""}, not \code{NA}. Some cautions:
 
 Repeated text: for character variables that are not factors, each distinct value
 is made into an R string only once, so variables with values that repeat, such
-as a child's ID in a file with several visits per child, are read faster. On a
-Mac M6 Mini, converting a 2.6-million row sas7bdat file with 60 numeric and 56
-character variables took 50 s with \code{haven::read_sas}, 4 s with
-\code{fread_sas(data, nthreads=1, factor_levels=0)}, and 2s with
-\code{fread_sas(data, nthreads=8, factor_levels=10);
-these times include reading from disk.
+as a child's ID in a file with several visits per child, are read faster.
 
 Threads: the pages are read from the file by up to \code{nthreads}
 threads (one per 8 MB of each batch; on Windows the file is read by a single
@@ -181,7 +183,7 @@ are decoded by one thread, because R creates strings one at a time;
 files with many distinct character
 values gain little from more threads. Multithreading needs OpenMP; without
 it, everything runs on one thread. See
-\url{https://github.com/CDC-DNPAO/cdcanthro#multithreading}.
+\url{https://github.com/CDC-DNPAO/cdcanthro#multi-threading}.
 
 Text: trailing blanks are removed and text is converted from the file's
 encoding (recorded in the file; see \code{attr(sas_vars(file),

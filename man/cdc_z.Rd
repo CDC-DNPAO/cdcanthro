@@ -123,12 +123,12 @@ returns a \code{data.table}, and a tibble (\code{tbl_df}) returns a tibble
 (provided the \pkg{tibble} package is installed; otherwise a
 \code{data.frame} is returned with a warning).
 
-Percentiles are computed by compiled code that uses OpenMP multithreading when it is
-available. The number of threads follows \code{data.table::getDTthreads()} and can be
+z-scores and percentiles are computed by compiled code that uses OpenMP multithreading when
+it is available. The number of threads follows \code{data.table::getDTthreads()} and can be
 changed with \code{data.table::setDTthreads()}. OpenMP is typically unavailable with
 Apple's compilers, but a configuration file enables multithreading for most Mac users from the
 binary. With a 27-million-row dataset, multithreading runs about 0.5 seconds faster on an M6 Mac mini. See
-\url{https://github.com/CDC-DNPAO/cdcanthro#multithreading}.
+\url{https://github.com/CDC-DNPAO/cdcanthro#multi-threading}.
 }
 \value{
 A \code{data.table}, \code{data.frame}, or tibble containing the original

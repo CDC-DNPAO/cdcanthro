@@ -1,4 +1,4 @@
-# cdcanthro 0.8.0 -----
+# cdcanthro 0.8.0
 
 * To install the development version from GitHub, use the remotes package:
 
@@ -15,8 +15,8 @@
   is read and numeric variables are decoded by several threads (nthreads,
   which follows data.table's thread setting; the result does not depend on
   it). For numeric data it is many times faster than haven::read_sas() (on a
-  2-million-row file with 9 numeric variables, about 14 times faster with one
-  thread and 21 times with two). It reads files from any platform
+  2-million-row file with 9 numeric variables, about 9 times faster with one
+  thread). It reads files from any platform
   (32- and 64-bit, either byte order), converts date, datetime and time
   formats as haven does, and keeps variable labels. Variable names that are
   not syntactic in R get a leading ".": names starting with "_" (_TYPE_
@@ -28,8 +28,8 @@
   file with 20 million rows and 2 million IDs, about 3 times faster than haven
   with the rows in random order). Files compressed with COMPRESS=CHAR (RLE) or
   COMPRESS=BINARY (RDC) are decompressed in compiled code, on several threads
-  (on a 2-million-row file, 4 to 5 times faster than haven with all variables,
-  and 8 to 9 times with only the numeric ones). It decodes only what the
+  (on a 2-million-row file, about 3 times faster than haven with all
+  variables, and about 7 times with only the numeric ones). It decodes only what the
   open-source readers ReadStat, pandas and Parso agree on; anything else, such
   as rows that SAS moved or deleted, or a row that does not decompress
   exactly, is read with haven::read_sas() if haven is installed. Every value
@@ -51,11 +51,14 @@
   the largest differences are 0.0014 for haz and 0.006 for hap. For
   comparison, the sitar package (version 1.5.0) never uses the log form: its
   zLMS() and cLMS() functions, which LMS2z() calls, replace L == 0 with 1e-7
-  and always uses the Box-Cox formula. who_z() also always uses the Box-Cox
+  and always use the Box-Cox formula. who_z() also always uses the Box-Cox
   formula; the smallest |L| in the WHO tables is 1e-4 (weight-for-age) and
   3e-4 (BMI-for-age).
 * z-scores and modified z-scores in cdc_z() and who_z() are now computed in compiled
   code (results unchanged).
+* gradual_z() now returns the WHO z-score for a child aged exactly 730 days even
+  if the CDC z-score is missing, as documented; previously this gave NA. It also
+  keeps the row names of a data.frame, as cdc_z() and who_z() do.
 
 # cdcanthro 0.7.0 (2026-12-05)
 

@@ -76,7 +76,7 @@ renamed with a \code{0} suffix and a warning is issued. Zero and negative measur
 treated as missing.
 
 Age in the WHO reference data goes from 0 to 1856 days (1856/365.25 = 5.08 y),
-but calculations in who_z go up to 1826 days (4.993 y). Weight-for-length Z
+but calculations in who_z go up to 1826 days (4.999 y). Weight-for-length Z
 is calculated only for children <= 730 days of age with a length between 45 and 110 cm.
 
 z-scores are calculated with the LMS method, \eqn{Z = ((X / M)^L - 1) / (L \times S)}.

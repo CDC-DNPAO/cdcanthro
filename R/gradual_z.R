@@ -4,7 +4,7 @@
 # Blends WHO and CDC growth-chart z-scores over the 2-to-5-year transition
 # window: WHO z-scores are used through 730 days of age, CDC z-scores from
 # 1826 days onward, and a linearly age-weighted average of the two from
-# 730 to 1825 (inclusive). Method: Daymont C, Hwang W, Paul IM, Shur N, Freedman DS.
+# 731 to 1825 (inclusive). Method: Daymont C, Hwang W, Paul IM, Shur N, Freedman DS.
 # Pediatrics 2025;156(3):e2025070697, doi:10.1542/peds.2025-070697.
 #
 # Each of the three measures (weight, height/length, BMI) is handled
@@ -25,8 +25,8 @@
 #
 # Output variables:
 #   grad_waz, grad_haz, grad_bmiz = gradual z-scores, one per measure for
-#     which both WHO and CDC columns were found (WHO < 730 days, weighted
-#     average 730-1825 days, CDC >= 1826 days). Rows with missing agedays
+#     which both WHO and CDC columns were found (WHO <= 730 days, weighted
+#     average 731-1825 days, CDC >= 1826 days). Rows with missing agedays
 #     return NA for the gradual z-scores.
 #
 # SHARED HELPERS
@@ -101,16 +101,17 @@ gradual_z <- function(data,
   # The gradual z-score (Daymont et al. 2025). who_wt and cdc_wt are linear
   # in age (years) and sum to 3 over the 2-5 year window, so blended is a
   # weighted average that equals the WHO z-score at 730 days and the CDC
-  # z-score at 1826 days. Rows with NA days match no fcase() condition and
-  # get NA (fcase's default).
+  # z-score at 1826 days. Through 730 days the WHO z-score is used as it is,
+  # so a missing CDC z-score does not matter there. Rows with NA days match
+  # no fcase() condition and get NA (fcase's default).
   blend_z <- function(who, cdc, days) {
-    cdc_wt <- pmax((days / 365.25) - 2, 0)   # 0 at 730 days instead of -0.001369
+    cdc_wt <- pmax((days / 365.25) - 2, 0)   # never negative: 730.5 days is 2.0 y
     who_wt <- 3 - cdc_wt                     # weights still sum to 3
     blended <- (who * who_wt / 3) + (cdc * cdc_wt / 3)
     data.table::fcase(
-      days >= 730 & days < 1826, blended,
-      days < 730,               who,
-      days >= 1826,             cdc
+      days <= 730,             who,
+      days > 730 & days < 1826, blended,
+      days >= 1826,            cdc
     )
   }
 
@@ -205,5 +206,5 @@ gradual_z <- function(data,
   data.table::setcolorder(data, desired_order)
 
   # return same type of data that was input
-  restore_input_type(data, type$input_was_df, type$input_was_tibble)
+  restore_input_type(data, type$input_was_df, type$input_was_tibble, type$row_names)
 }

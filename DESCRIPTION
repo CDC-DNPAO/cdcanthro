@@ -1,7 +1,7 @@
 Package: cdcanthro
 Title: Standardized Metrics Based on the CDC and WHO Growth Charts
 Version: 0.8.0
-Date: 2026-12-22
+Date: 2026-12-25
 Authors@R: c(
     person("David", "Freedman",
            role = c("aut", "cre"),
@@ -9,7 +9,16 @@ Authors@R: c(
            comment = c(ORCID = "0000-0001-8014-0289")),
     person("Carrie", "Daymont",
            role = "ctb",
-           email = "cdaymont@pennstatehealth.psu.edu")
+           email = "cdaymont@pennstatehealth.psu.edu"),
+    person("Evan", "Miller",
+           role = c("ctb", "cph"),
+           comment = "Author of ReadStat; see inst/COPYRIGHTS"),
+    person("haven authors",
+           role = c("ctb", "cph"),
+           comment = "Lists of SAS date and time formats; see inst/COPYRIGHTS"),
+    person("pandas contributors",
+           role = c("ctb", "cph"),
+           comment = "SAS test files and file layout; see inst/COPYRIGHTS")
   )
 Description: Calculation of sex- and age-standardized growth metrics using
     the LMS method (lambda-mu-sigma). The package includes functions for the CDC 
@@ -22,7 +31,7 @@ Description: Calculation of sex- and age-standardized growth metrics using
     reduces the WHO vs CDC differences among 2- to 5-year-olds by taking a weighted
     average of the two z-scores as described in Daymont et al. (2025) 
     <doi:10.1542/peds.2025-070697>. The fread_sas() function ("fast read
-    SAS") reads SAS data files (.sas7bdat) quickly, in compiled code.
+    'SAS'") reads 'SAS' data files (.sas7bdat) quickly, in compiled code.
 License: GPL-3
 Copyright: See file inst/COPYRIGHTS (fread_sas()).
 URL: https://github.com/CDC-DNPAO/cdcanthro

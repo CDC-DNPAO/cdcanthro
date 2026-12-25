@@ -494,6 +494,7 @@ test_that("randomly damaged files never crash R", {
   reps <- if (identical(Sys.getenv("NOT_CRAN"), "true")) 150 else 30
   tab <- callr::r(function(files, reps, seed) {
     library(cdcanthro)
+    data.table::setDTthreads(2)          # CRAN allows at most 2 threads
     set.seed(seed)
     out <- character(0)
     for (src in files) for (i in seq_len(reps)) {
@@ -551,12 +552,11 @@ test_that("results are identical for any number of threads", {
   ref <- fread_sas(f, nthreads = 1)
   expect_identical(nrow(ref), 30000L)
   expect_identical(as.data.frame(ref), `rownames<-`(big, NULL))
-  for (th in c(2L, 3L, 8L))
-    for (b in c(0.05, 64))
-      expect_identical(fread_sas(f, nthreads = th, batch_mb = b), ref,
-                       label = paste(th, "threads, batch", b))
-  expect_identical(fread_sas(f, nthreads = 4, n_max = 12345), ref[1:12345])
-  expect_identical(fread_sas(f, nthreads = 4, cols = c("id", "wt")),
+  for (b in c(0.05, 64))                 # CRAN allows at most 2 threads
+    expect_identical(fread_sas(f, nthreads = 2, batch_mb = b), ref,
+                     label = paste("2 threads, batch", b))
+  expect_identical(fread_sas(f, nthreads = 2, n_max = 12345), ref[1:12345])
+  expect_identical(fread_sas(f, nthreads = 2, cols = c("id", "wt")),
                    ref[, c("id", "wt")])
 })
 
@@ -609,7 +609,7 @@ test_that("the decoder gives identical results with threads", {
                row_start = rep(0L, 401), row_count = cnt, row_len = 8)
   one <- do.call(decode, c(args, nthreads = 1L))$out[[1]]
   expect_identical(one, vals)
-  for (th in c(2L, 4L, 8L)) {
+  for (th in 1:2) {
     expect_identical(do.call(decode, c(args, nthreads = th))$out[[1]], vals)
     r <- do.call(decode, c(args, list(keep = keep, nthreads = th)))
     expect_identical(r$out[[1]], vals[keep])
@@ -670,7 +670,7 @@ test_that("the limit is exact, also when it is passed on the last row", {
   f <- tempfile(fileext = ".sas7bdat")
   suppressWarnings(haven::write_sas(d, f))
   ref <- fread_sas(f)
-  for (th in c(1, 2, 8)) for (b in c(0.05, 64)) {
+  for (th in c(1, 2)) for (b in c(0.05, 64)) {
     x <- fread_sas(f, factor_levels = 100, nthreads = th, batch_mb = b)
     expect_identical(vapply(x, function(z) class(z)[1], ""),
                      c(exact = "factor", late = "character", blank = "factor",
@@ -1130,7 +1130,7 @@ test_that("files with repeated and unique IDs are read correctly", {
   f <- tempfile(fileext = ".sas7bdat")
   on.exit(unlink(f))
   suppressWarnings(haven::write_sas(d, f))
-  for (b in c(0.2, 64)) for (th in c(1, 4)) for (mx in c(0, 10, 10000)) {
+  for (b in c(0.2, 64)) for (th in c(1, 2)) for (mx in c(0, 10, 10000)) {
     x <- fread_sas(f, batch_mb = b, nthreads = th, factor_levels = mx)
     for (k in names(d))
       expect_identical(if (is.numeric(d[[k]])) as.vector(x[[k]]) else as.character(x[[k]]),

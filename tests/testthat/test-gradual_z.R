@@ -9,22 +9,31 @@ g0 <- data.frame(
   who_bmiz = 1.0, bmiz = 0.1
 )
 
-test_that("WHO before 730 days, CDC from 1826 days, linear blend from 730 days", {
-  # 730 days (730 / 365.25 = 1.9986 years) is in the blend, where the CDC
-  # weight is clamped at 0, so its value equals the WHO z-score.
+test_that("WHO through 730 days, CDC from 1826 days, linear blend between", {
   out <- gradual_z(g0)
-  who <- g0$agedays <  730
+  who <- g0$agedays <= 730
   cdc <- g0$agedays >= 1826
   mid <- !who & !cdc
   y <- g0$agedays[mid] / 365.25
-  c_wt <- pmax(y - 2, 0)   # CDC weight; 0 at 730 days (730 / 365.25 < 2)
+  c_wt <- y - 2            # CDC weight
   expect_equal(out$grad_waz[who], g0$who_waz[who])
   expect_equal(out$grad_waz[cdc], g0$waz[cdc])
   expect_equal(out$grad_waz[mid],
                (g0$who_waz[mid] * (3 - c_wt) + g0$waz[mid] * c_wt) / 3, tolerance = 1e-12)
   expect_equal(out$grad_haz[mid], (0.2 * (3 - c_wt) - 0.4 * c_wt) / 3, tolerance = 1e-12)
-  # At 730 days the blend equals the WHO z-score exactly
-  expect_equal(out$grad_waz[g0$agedays == 730], g0$who_waz[g0$agedays == 730])
+})
+
+test_that("only the z-score in use is needed outside the 2-to-5-year window", {
+  d <- data.frame(agedays = c(729, 730, 731, 1825, 1826),
+                  who_waz = c(1, 1, 1, NA, NA), waz = c(NA, NA, NA, 0.5, 0.5))
+  expect_identical(gz(d)$grad_waz, c(1, 1, NA, NA, 0.5))
+  # just over 730 days, but under 2 * 365.25: the CDC weight is 0, not negative
+  expect_identical(gz(data.frame(agedays = 730.4, who_waz = 1, waz = 0))$grad_waz, 1)
+})
+
+test_that("a data.frame keeps its row names", {
+  d <- data.frame(agedays = c(800, 900), who_waz = 1, waz = 0, row.names = c("a", "b"))
+  expect_identical(rownames(gz(d)), c("a", "b"))
 })
 
 test_that("the blend is continuous at both ends", {

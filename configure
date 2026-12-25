@@ -124,7 +124,7 @@ elif test "`uname`" = "Darwin" && try_openmp '-Xclang -fopenmp' '-lomp'; then
 # Nothing worked: build without OpenMP. Results are identical, only slower.
 else
   echo "*** OpenMP is not available; cdcanthro will be built single-threaded."
-  echo "*** Results are the same; only fast_pnorm() is slower."
+  echo "*** Results are the same; only the speed is affected."
 fi
 
 # Clean up the test folder.

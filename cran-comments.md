@@ -24,6 +24,8 @@ This is an update from 0.7.0 to 0.8.0.
   height z-scores only, within narrow age ranges where L is near 0.
 * z-scores in cdc_z() and who_z() are now computed in compiled code (results
   unchanged).
+* gradual_z() now returns the WHO z-score at exactly 730 days when the CDC
+  z-score is missing, as documented, and keeps a data.frame's row names.
 * Documentation corrections and additions.
 
 ## Test environments
@@ -37,4 +39,5 @@ This is an update from 0.7.0 to 0.8.0.
 (win-builder notes that there is a configuration script; no notes in other environments)
 
 ## Reverse dependencies
-essential8
+essential8 (Suggests cdcanthro): its tests were run with cdcanthro 0.8.0, with
+no failures.

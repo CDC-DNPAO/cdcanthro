@@ -11,7 +11,7 @@ average of the two in between.
 
 Gradual z-scores avoid the abrupt jump produced by switching directly from WHO to CDC
 references at age 2 years as recommended by CDC.  For example, under an abrupt
-switch, a girl weighing 9.9 kg would be at the 10th percentile (WHO) the day
+switch, a girl weighing 9.9 kg would be at the 11th percentile (WHO) the day
 before her second birthday and at the 2nd percentile (CDC) the following day;
 \code{gradual_z} avoids this discontinuity.
 }
