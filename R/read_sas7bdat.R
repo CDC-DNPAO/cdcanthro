@@ -63,8 +63,8 @@
 # is a date format becomes Date, a datetime format POSIXct (UTC), and a time
 # format an "hms"/"difftime" vector of seconds.
 #
-# Factors: character variables with at most factor_max (default 10) distinct
-# values become factors; factor_max = 0 keeps all of them as character. The number is not stored in the file, so
+# Factors: character variables with at most factor_levels (default 10) distinct
+# values become factors; factor_levels = 0 keeps all of them as character. The number is not stored in the file, so
 # the C++ code starts every character variable as factor codes and switches
 # it to character if one value too many turns up. Levels are sorted here at
 # the end (byte order, as sort(method = "radix")), and the codes renumbered.
@@ -78,26 +78,26 @@
 fread_sas <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
                       labels = TRUE, batch_mb = 64, fallback = TRUE,
                       nthreads = data.table::getDTthreads(),
-                      factor_max = 10) {
+                      factor_levels = 10) {
   sb_check_args(file, cols, n_max, dates, labels, batch_mb, fallback, nthreads,
-                factor_max)
-  factor_max <- as.integer(factor_max)
+                factor_levels)
+  factor_levels <- as.integer(factor_levels)
   m <- sb_meta(file)
   v <- m$vars
   sel <- sb_match_cols(cols, v$name)
   if (!is.null(m$unsupported))
-    return(sb_fallback(file, v$name[sel], n_max, m$unsupported, fallback, factor_max,
+    return(sb_fallback(file, v$name[sel], n_max, m$unsupported, fallback, factor_levels,
                        dates, labels))
   if (!length(sel)) return(data.table())
   N <- min(m$n_live, n_max)
   pages_per_batch <- max(1, floor(batch_mb * 2^20 / m$page_size))
 
   r <- sb_read_pages(file, m, sel, N, pages_per_batch, as.integer(nthreads),
-                     factor_max)
+                     factor_levels)
   if (!is.null(r$unsupported))
     return(sb_fallback(file, v$name[sel], n_max,
                        if (isTRUE(r$unsupported)) "stores rows inside subheaders"
-                       else r$unsupported, fallback, factor_max, dates, labels))
+                       else r$unsupported, fallback, factor_levels, dates, labels))
   if (r$n < N)
     stop("corrupt file: found ", r$n, " rows but the header says ", N,
          call. = FALSE)
@@ -173,7 +173,7 @@ sb_match_cols <- function(cols, sas_names) {
 
 sb_check_args <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
                           labels = TRUE, batch_mb = 64, fallback = TRUE,
-                          nthreads = 1L, factor_max = 0) {
+                          nthreads = 1L, factor_levels = 0) {
   if (!is.character(file) || length(file) != 1L || is.na(file))
     stop("'file' must be a single file path", call. = FALSE)
   if (!file.exists(file) || dir.exists(file))
@@ -194,9 +194,9 @@ sb_check_args <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
   if (!is.numeric(nthreads) || length(nthreads) != 1L || is.na(nthreads) ||
       nthreads < 1 || nthreads > .Machine$integer.max)
     stop("'nthreads' must be a single number >= 1", call. = FALSE)
-  if (!is.numeric(factor_max) || length(factor_max) != 1L || is.na(factor_max) ||
-      factor_max < 0 || factor_max > 10000)
-    stop("'factor_max' must be a single number from 0 to 10000", call. = FALSE)
+  if (!is.numeric(factor_levels) || length(factor_levels) != 1L || is.na(factor_levels) ||
+      factor_levels < 0 || factor_levels > 10000)
+    stop("'factor_levels' must be a single number from 0 to 10000", call. = FALSE)
   invisible(TRUE)
 }
 
@@ -208,16 +208,16 @@ sb_check_args <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
 # Pages are read in C (several threads, pread()) except on Windows, or when
 # the option cdcanthro.sas_readbin is TRUE, where R's readBin() reads them.
 sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
-                          factor_max = 0L) {
+                          factor_levels = 0L) {
   v <- m$vars
   out <- lapply(sel, function(j)
     if (v$type[j] == "double") numeric(N)
-    else if (factor_max > 0L && N > 0) integer(N) else character(N))
+    else if (factor_levels > 0L && N > 0) integer(N) else character(N))
   # Tables of distinct values, filled in place by the C++ code (see
   # "Factors" in src/sas7bdat.cpp). A file cannot have more values than rows.
-  factor_max <- as.integer(min(factor_max, N))
-  lev <- lapply(sel, function(j) if (v$type[j] != "double" && factor_max > 0L)
-    raw(as.numeric(factor_max) * v$width[j]))
+  factor_levels <- as.integer(min(factor_levels, N))
+  lev <- lapply(sel, function(j) if (v$type[j] != "double" && factor_levels > 0L)
+    raw(as.numeric(factor_levels) * v$width[j]))
   nlev <- integer(length(sel))
   if (N == 0) return(list(cols = out, n = 0))
   use_c <- .Platform$OS.type != "windows" &&
@@ -257,10 +257,10 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
     }
     r <- if (comp)
       sb_batch_compressed(P, m, sel, N - filled, out, filled, nthreads, lev,
-                          nlev, factor_max, started, rows_per_vpage)
+                          nlev, factor_levels, started, rows_per_vpage)
     else
       sb_batch(P, np, m, sel, seen, N - filled, out, filled, nthreads,
-               lev, nlev, factor_max)
+               lev, nlev, factor_levels)
     if (!is.null(r$unsupported)) return(list(unsupported = r$unsupported))
     if (comp) {
       started <- r$started
@@ -275,7 +275,7 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
       "a compressed file in which ", format(found, big.mark = ","),
       " rows were found but the header says ",
       format(m$n_rows, big.mark = ","))))
-  if (factor_max > 0L && filled == N) {
+  if (factor_levels > 0L && filled == N) {
     # Variables still integer are factors: make the levels, then renumber.
     maps <- levs <- vector("list", length(sel))
     for (k in which(vapply(out, is.integer, NA))) {
@@ -297,7 +297,7 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
 # Work out where the rows are on each page of a batch, then decode them in C.
 sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
                      nthreads = 1L, lev = vector("list", length(sel)),
-                     nlev = integer(length(sel)), factor_max = 0L) {
+                     nlev = integer(length(sel)), factor_levels = 0L) {
   e <- m$endian
   ps <- m$page_size
   pos <- (seq_len(np) - 1) * ps            # 0-based start of each page in P
@@ -359,7 +359,7 @@ sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
              as.integer(v$offset[sel]), as.integer(v$width[sel]),
              v$type[sel] == "double", identical(e, "big"),
              as.double(max_rows), out, as.double(out_start),
-             as.integer(nthreads), lev, nlev, factor_max)
+             as.integer(nthreads), lev, nlev, factor_levels)
   list(n = n, n_all = n_all)
 }
 
@@ -369,7 +369,7 @@ sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
 # decode with certainty comes back as list(unsupported = <reason>), and the
 # file is then read with haven.
 sb_batch_compressed <- function(P, m, sel, max_rows, out, out_start, nthreads,
-                                lev, nlev, factor_max, started, rows_per_vpage) {
+                                lev, nlev, factor_levels, started, rows_per_vpage) {
   z <- .Call(C_sas7bdat_inflate, P, as.double(m$page_size),
              as.integer(c(m$u64, m$endian == "big")), as.double(m$row_len),
              match(m$compression, c("RLE", "RDC")), as.double(max_rows),
@@ -387,7 +387,7 @@ sb_batch_compressed <- function(P, m, sel, max_rows, out, out_start, nthreads,
                as.integer(v$offset[sel]), as.integer(v$width[sel]),
                v$type[sel] == "double", identical(m$endian, "big"),
                as.double(max_rows), out, as.double(out_start),
-               as.integer(nthreads), lev, nlev, factor_max)
+               as.integer(nthreads), lev, nlev, factor_levels)
     if (k != n) stop("internal error: decoded ", k, " of ", n, " rows",
                      call. = FALSE)
   }
@@ -761,7 +761,7 @@ sb_as_date <- function(x, format) {
   x
 }
 
-sb_fallback <- function(file, cols, n_max, why, fallback, factor_max = 0L,
+sb_fallback <- function(file, cols, n_max, why, fallback, factor_levels = 0L,
                         dates = TRUE, labels = TRUE) {
   if (!fallback || !requireNamespace("haven", quietly = TRUE))
     stop("'", basename(file), "' is ", why, ", which fread_sas() does ",
@@ -780,9 +780,9 @@ sb_fallback <- function(file, cols, n_max, why, fallback, factor_max = 0L,
     if (!labels) setattr(x[[j]], "label", NULL)
   }
   # The same factor rule as for files decoded here
-  if (factor_max > 0L && nrow(x) > 0L)
+  if (factor_levels > 0L && nrow(x) > 0L)
     for (j in which(vapply(x, is.character, NA)))
-      if (uniqueN(x[[j]]) <= factor_max) {
+      if (uniqueN(x[[j]]) <= factor_levels) {
         s <- as.vector(x[[j]])
         f <- factor(s, levels = sort(unique(s), method = "radix"))
         attr(f, "label") <- attr(x[[j]], "label")

@@ -16,14 +16,14 @@
 # 6. Agreement with haven::read_sas(), when haven is installed.
 # 7. Threads: identical results for any number of threads and for both ways
 #    of reading pages (C's pread() and R's readBin()).
-# 8. Factors (factor_max): the same as reading text and converting it.
+# 8. Factors (factor_levels): the same as reading text and converting it.
 # 9. Compressed files: decoded exactly like their uncompressed twin, each
 #    RLE and RDC command checked on hand-made rows, and every case in which
 #    the readers disagree, or the file is unusual, handed to haven.
 
 sas_fixture <- function(f) test_path("fixtures", "sas7bdat", f)
 # All text as character: for tests that compare text with other sources.
-fread_chr <- function(...) fread_sas(..., factor_max = 0)
+fread_chr <- function(...) fread_sas(..., factor_levels = 0)
 example_file <- function() system.file("extdata", "nhanes_sample.sas7bdat",
                                        package = "cdcanthro")
 
@@ -221,10 +221,10 @@ test_that("bad arguments give clear errors", {
   expect_error(fread_sas(f, nthreads = 0), "nthreads")
   expect_error(fread_sas(f, nthreads = NA), "nthreads")
   expect_error(fread_sas(f, nthreads = 1:2), "nthreads")
-  expect_error(fread_sas(f, factor_max = -1), "factor_max")
-  expect_error(fread_sas(f, factor_max = NA), "factor_max")
-  expect_error(fread_sas(f, factor_max = 10001), "factor_max")
-  expect_error(fread_sas(f, factor_max = TRUE), "factor_max")
+  expect_error(fread_sas(f, factor_levels = -1), "factor_levels")
+  expect_error(fread_sas(f, factor_levels = NA), "factor_levels")
+  expect_error(fread_sas(f, factor_levels = 10001), "factor_levels")
+  expect_error(fread_sas(f, factor_levels = TRUE), "factor_levels")
   csv <- sas_fixture("airline.csv")
   expect_error(fread_sas(csv), "not a SAS data file")
   empty <- tempfile(); file.create(empty)
@@ -617,7 +617,7 @@ test_that("the decoder gives identical results with threads", {
 
 # ---- 8. factors ----------------------------------------------------------
 
-# What factor_max should give: character columns with at most `mx` distinct
+# What factor_levels should give: character columns with at most `mx` distinct
 # values converted to factors, everything else unchanged.
 as_factors <- function(x, mx) {
   x <- data.table::copy(x)
@@ -631,24 +631,24 @@ as_factors <- function(x, mx) {
   x
 }
 
-test_that("factor_max gives the same factors as converting afterwards", {
+test_that("factor_levels gives the same factors as converting afterwards", {
   for (f in sas_fixture(c("test1.sas7bdat", "test10.sas7bdat",
                           "test13.sas7bdat", "load_log.sas7bdat",
                           "names.sas7bdat", "zero_rows.sas7bdat"))) {
     x <- fread_chr(f)
     for (mx in c(1, 3, 100)) for (b in c(0.01, 64))
-      expect_equal(fread_sas(f, factor_max = mx, batch_mb = b),
+      expect_equal(fread_sas(f, factor_levels = mx, batch_mb = b),
                    as_factors(x, mx), tolerance = 0,
                    label = paste(basename(f), mx, b))
   }
   # deleted rows, and some variables above and some below the limit
-  y <- fread_sas(sas_fixture("load_log.sas7bdat"), factor_max = 100)
+  y <- fread_sas(sas_fixture("load_log.sas7bdat"), factor_levels = 100)
   expect_identical(nrow(y), 2088L)
   expect_true(any(vapply(y, is.factor, NA)) && any(vapply(y, is.character, NA)))
 # the default is 10, and 0 turns factors off
   f <- sas_fixture("load_log.sas7bdat")
   x <- fread_sas(f)
-  expect_identical(x, fread_sas(f, factor_max = 10))
+  expect_identical(x, fread_sas(f, factor_levels = 10))
   expect_equal(x, as_factors(fread_chr(f), 10), tolerance = 0)
   expect_true(any(vapply(x, is.factor, NA)) && any(vapply(x, is.character, NA)))
   expect_false(any(vapply(fread_chr(f), is.factor, NA)))
@@ -667,7 +667,7 @@ test_that("the limit is exact, also when it is passed on the last row", {
   suppressWarnings(haven::write_sas(d, f))
   ref <- fread_sas(f)
   for (th in c(1, 2, 8)) for (b in c(0.05, 64)) {
-    x <- fread_sas(f, factor_max = 100, nthreads = th, batch_mb = b)
+    x <- fread_sas(f, factor_levels = 100, nthreads = th, batch_mb = b)
     expect_identical(vapply(x, function(z) class(z)[1], ""),
                      c(exact = "factor", late = "character", blank = "factor",
                        latin = "factor", id = "character", num = "numeric"))
@@ -677,16 +677,16 @@ test_that("the limit is exact, also when it is passed on the last row", {
   expect_identical(levels(x$blank), c("", " x", "x"))
   expect_identical(attr(x$exact, "label"), "Exactly 100 values")
   # n_max: only the rows read count towards the limit
-  expect_s3_class(fread_sas(f, factor_max = 100, n_max = 50)$id, "factor")
-  expect_type(fread_sas(f, factor_max = 100, n_max = 101)$id, "character")
+  expect_s3_class(fread_sas(f, factor_levels = 100, n_max = 50)$id, "factor")
+  expect_type(fread_sas(f, factor_levels = 100, n_max = 101)$id, "character")
 })
 
-test_that("factor_max also applies to files read with haven", {
+test_that("factor_levels also applies to files read with haven", {
   skip_if_not_installed("haven")
   f <- sas_fixture("test1.sas7bdat")
   suppressMessages(x <- cdcanthro:::sb_fallback(f, NULL, Inf, "a test", TRUE,
                                                 100L))
-  y <- fread_sas(f, factor_max = 100)
+  y <- fread_sas(f, factor_levels = 100)
   expect_true(any(vapply(x, is.factor, NA)))
   # haven's own metadata: format.sas and width up to 2.5, haven_meta from 2.6
   expect_equal(as.data.frame(x), as.data.frame(y),

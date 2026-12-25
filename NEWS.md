@@ -1,5 +1,15 @@
 # cdcanthro 0.8.0 -----
 
+* To install the development version from GitHub, use the remotes package:
+
+  ```r
+  # install.packages("remotes")   # if remotes is not installed
+  remotes::install_github("CDC-DNPAO/cdcanthro")
+  ```
+
+  This builds the package from source, so it needs a C++ compiler: Rtools on
+  Windows, or Apple's command-line tools (xcode-select --install) on macOS. To
+  return to the released version, use install.packages("cdcanthro").
 * New fread_sas() ("fast read SAS") reads SAS data files (.sas7bdat) into a
   data.table, decoding whole pages of rows at once in compiled C++. The file
   is read and numeric variables are decoded by several threads (nthreads,
@@ -12,7 +22,7 @@
   not syntactic in R get a leading ".": names starting with "_" (_TYPE_
   becomes ._TYPE_) and R's reserved words (if becomes .if). Character
   variables with 10 or fewer distinct values are returned as factors, which is
-  much faster than reading them as character; change the limit with factor_max
+  much faster than reading them as character; change the limit with factor_levels
   (0 for no factors). Files compressed with COMPRESS=CHAR (RLE) or
   COMPRESS=BINARY (RDC) are decompressed in compiled code, on several threads
   (on a 2-million-row file, 4 to 5 times faster than haven with all variables,
@@ -41,8 +51,8 @@
   and always uses the Box-Cox formula. who_z() also always uses the Box-Cox
   formula; the smallest |L| in the WHO tables is 1e-4 (weight-for-age) and
   3e-4 (BMI-for-age).
-* z-scores and modified z-scores in cdc_z() and who_z() are now computed in compiled code0
-  (results unchanged).
+* z-scores and modified z-scores in cdc_z() and who_z() are now computed in compiled
+  code (results unchanged).
 
 # cdcanthro 0.7.0 (2026-12-05)
 

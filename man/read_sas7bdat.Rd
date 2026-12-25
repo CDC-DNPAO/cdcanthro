@@ -22,7 +22,7 @@ format and label) without reading any data.
 fread_sas(file, cols = NULL, n_max = Inf, dates = TRUE,
           labels = TRUE, batch_mb = 64, fallback = TRUE,
           nthreads = data.table::getDTthreads(),
-          factor_max = 10)
+          factor_levels = 10)
 
 sas_vars(file)
 }
@@ -56,14 +56,14 @@ sas_vars(file)
     numeric variables. The default follows data.table's setting (see
     \code{data.table::setDTthreads()}), as elsewhere in cdcanthro. The
     result is the same for any number of threads.}
-  \item{factor_max}{Character variables with \code{factor_max} (default 10,
+  \item{factor_levels}{Character variables with \code{factor_levels} (default 10,
     at most 10,000) or fewer distinct values are returned as factors,
     and those with more as character. Use 0 to return all character
     variables as character. See Factors, in Details.}
 }
 \details{
-SAS does not publish the sas7bdat format. The parser is written in R and C++ and 
-does not compile or link to ReadStat, but its handling of the file layout is based on 
+SAS does not publish the sas7bdat format. The parser is written in R and C++ and
+does not compile or link to ReadStat, but its handling of the file layout is based on
 that worked out in ReadStat (Evan Miller, \url{https://github.com/WizardMac/ReadStat}),
 the Parso Java library, and pandas. The lists of SAS date, time and datetime formats are
 taken from haven. Compressed files are decompressed following the rules on
@@ -135,7 +135,7 @@ time, on one thread. Timings for a file of 2 million rows, against
 So 9 numeric variables took 2.0 s with haven and 0.2 s with
 \code{fread_sas} (0.15 s with 2 threads), while the same file with a
 2-million-value character ID as well took 4.7 s and 2.2 s. Unneeded character
-variables can be omitted with \code{cols}. (Absolute times depend on the computer; 
+variables can be omitted with \code{cols}. (Absolute times depend on the computer;
 these are from a 2-core Linux machine.)
 
 Compressed files: a 2-million-row file with 10 numeric and 3 character
@@ -149,12 +149,12 @@ only the subset of SAS character variables that are needed for an analysis.
 
 Factors: by default, character variables with 10 or fewer distinct values
 are returned as factors, and all others as character. Change the limit with
-\code{factor_max}, e.g. \code{factor_max = 100}; use \code{factor_max = 0}
+\code{factor_levels}, e.g. \code{factor_levels = 100}; use \code{factor_levels = 0}
 to get no factors. Reading text as factors is much faster when variables have few distinct values, because each value is
 made into an R string only once. For a file of 800,000 rows with 66 numeric
 and 50 character variables, 47 of them with 50 or fewer distinct values,
 the time fell from 7.4 s with no factors to 3.9 s with
-\code{factor_max = 100} (2 threads). Levels are sorted, and a blank
+\code{factor_levels = 100} (2 threads). Levels are sorted, and a blank
 value is the level \code{""}, not \code{NA}. Some cautions:
 \itemize{
   \item Whether a variable becomes a factor depends on the data, so the same
@@ -167,14 +167,14 @@ value is the level \code{""}, not \code{NA}. Some cautions:
 On a Mac M6 Mini, converting a 2.6-million row sas7bdat file with
 60 numeric and 56 character variables took 50 s with \code{haven::read_sas}, 5 s
 with \code{fread_sas(data, nthreads=8)}, and 2.5 s with
-\code{fread_sas(data, nthreads=8, factor_max=100)};
+\code{fread_sas(data, nthreads=8, factor_levels=100)};
 these times include reading from disk.
 
 Threads: the pages are read from the file by up to \code{nthreads}
 threads (one per 8 MB of each batch; on Windows the file is read by a single
 thread), and numeric variables are decoded by up to \code{nthreads}
-threads, as are character variables read as factors. Other character variables 
-are decoded by one thread, because R creates strings one at a time; 
+threads, as are character variables read as factors. Other character variables
+are decoded by one thread, because R creates strings one at a time;
 files with many long or distinct character
 values gain little from more threads. Multithreading needs OpenMP; without
 it, everything runs on one thread. See
@@ -195,7 +195,7 @@ files carry no checksums.
 Differences from \code{haven::read_sas()}: the result is a
 \code{data.table} rather than a tibble; special missing values are plain
 \code{NA} rather than tagged \code{NA}s; character variables with few
-distinct values are factors (unless \code{factor_max = 0}); deleted rows are dropped (haven
+distinct values are factors (unless \code{factor_levels = 0}); deleted rows are dropped (haven
 2.5 and earlier return them); and value labels from a format catalog
 (\code{.sas7bcat}) are not read.
 }
@@ -204,7 +204,7 @@ distinct values are factors (unless \code{factor_max = 0}); deleted rows are dro
 variable: \code{double} for numeric variables (or \code{Date},
 \code{POSIXct} or \code{hms}/\code{difftime}, see \code{dates}) and
 \code{character} for character variables (or \code{factor}, see
-\code{factor_max}).
+\code{factor_levels}).
 
 \code{sas_vars} returns a \code{data.frame} with columns \code{name},
 \code{type} (\code{"double"} or \code{"character"}), \code{width} (bytes),
@@ -217,7 +217,7 @@ haven. Note that
 \code{all.equal(haven::read_sas output, fread_sas output)} is not TRUE because
 (1) \code{read_sas} returns a tibble and \code{fread_sas} returns a data.table
 and (2) \code{read_sas} attaches a meta object (SAS format, width, etc.) to each column.
-Use \code{all.equal(..., check.attributes=FALSE)}. 
+Use \code{all.equal(..., check.attributes=FALSE)}.
 }
 
 \section{Development}{
@@ -252,9 +252,12 @@ f <- system.file("extdata", "nhanes_sample.sas7bdat", package = "cdcanthro")
 
 sas_vars(f)
 
-d <- fread_sas(f)
+d <- fread_sas(f, factor_levels = 10)
 d
 attr(d$wt, "label")
+
+# If you want to convert factors in a data.table back to character variables:
+# dt[, names(.SD) := lapply(.SD, as.character), .SDcols = is.factor]
 
 # Read only some variables, and only the first 10 rows
 fread_sas(f, cols = c("sex", "agedays", "wt", "ht"), n_max = 10)
@@ -268,7 +271,7 @@ head(out)
 \dontrun{
 # Compare with haven: d1 from read_sas, d2 from fread_sas (no factors)
 d1 <- haven::read_sas(f)
-d2 <- fread_sas(f, factor_max = 0)
+d2 <- fread_sas(f, factor_levels = 0)
 all.equal(d1, d2, check.attributes = FALSE)
 }
 }

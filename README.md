@@ -32,11 +32,17 @@ tests. The functions are written with `data.table` so they're fast even
 in very large (eg, 100 M records) datasets. 
 
 `fread_sas()` ("fast read SAS") reads SAS data files (.sas7bdat) into a
-data.table using compiled C++. The function can also use OpenMP multihreading for
-numeric variable and it is possible to convert SAS character variable to factors with the
-factor_max argument. Factors are read much faster than are character variables. `fread_sas`is many times faster than `haven::read_sas()` for numeric data
+data.table using compiled C++. The function can also use OpenMP multi-threading for
+numeric variables and SAS character variables are converted to factors with the
+factor_levels argument. Factors are read much faster than are character variables. 
+`fread_sas()` is more than 10 times faster than `haven::read_sas()` for numeric data.
 
-Use of AI. Parts of cdcanthro, including all the code for `fread_sas()`, were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman reviewed the changes and is responsible for the package. Results are tested against the CDC SAS program, the WHO anthro package and haven; `fread_sas` was tested on numerous sas7bdat datasets. Claude was also used to greatly improve the performance of `cdc_z()` and `who_z()`.
+Use of AI. Parts of cdcanthro, including all the code for `fread_sas()`, 
+were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman 
+reviewed the changes and is responsible for the package. Results are tested 
+against the CDC SAS program, the WHO anthro package and haven; `fread_sas` was 
+tested on numerous sas7bdat datasets. Claude was also used to improve the 
+performance of `cdc_z()` and `who_z()`.
 
 ## Installation
 
@@ -58,7 +64,7 @@ for details.
 
 ## Usage
 
-The input is a `data.frame`, `data.table` or tibble with a column named
+For `cdc_z()` and `who_z()`, the inputs are a `data.frame`, `data.table` or tibble with a column named
 `sex` (coded 1/2, M/F, boy/girl, male/female -- case-insensitive; other
 numeric codings via `sex_code`) and whatever measurements are available.
 Column names can be given quoted or unquoted. The same class of object is
