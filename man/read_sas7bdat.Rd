@@ -150,10 +150,10 @@ only the subset of SAS character variables that are needed for an analysis.
 Factors: by default, character variables with 10 or fewer distinct values
 are returned as factors, and all others as character. Change the limit with
 \code{factor_levels}, e.g. \code{factor_levels = 100}; use \code{factor_levels = 0}
-to get no factors. Reading text as factors is much faster when variables have few distinct values, because each value is
-made into an R string only once. For a file of 800,000 rows with 66 numeric
+to get no factors. Factors use less memory than character variables and are
+somewhat faster to read. For a file of 800,000 rows with 66 numeric
 and 50 character variables, 47 of them with 50 or fewer distinct values,
-the time fell from 7.4 s with no factors to 3.9 s with
+the time was 3.5 s with no factors and 3.2 s with
 \code{factor_levels = 100} (2 threads). Levels are sorted, and a blank
 value is the level \code{""}, not \code{NA}. Some cautions:
 \itemize{
@@ -164,10 +164,13 @@ value is the level \code{""}, not \code{NA}. Some cautions:
   values. Use \code{as.numeric(as.character(x))}.
 }
 
-On a Mac M6 Mini, converting a 2.6-million row sas7bdat file with
-60 numeric and 56 character variables took 50 s with \code{haven::read_sas}, 5 s
-with \code{fread_sas(data, nthreads=8)}, and 2.5 s with
-\code{fread_sas(data, nthreads=8, factor_levels=100)};
+Repeated text: for character variables that are not factors, each distinct value
+is made into an R string only once, so variables with values that repeat, such
+as a child's ID in a file with several visits per child, are read faster. On a
+Mac M6 Mini, converting a 2.6-million row sas7bdat file with 60 numeric and 56
+character variables took 50 s with \code{haven::read_sas}, 4 s with
+\code{fread_sas(data, nthreads=1, factor_levels=0)}, and 2s with
+\code{fread_sas(data, nthreads=8, factor_levels=10);
 these times include reading from disk.
 
 Threads: the pages are read from the file by up to \code{nthreads}
@@ -175,7 +178,7 @@ threads (one per 8 MB of each batch; on Windows the file is read by a single
 thread), and numeric variables are decoded by up to \code{nthreads}
 threads, as are character variables read as factors. Other character variables
 are decoded by one thread, because R creates strings one at a time;
-files with many long or distinct character
+files with many distinct character
 values gain little from more threads. Multithreading needs OpenMP; without
 it, everything runs on one thread. See
 \url{https://github.com/CDC-DNPAO/cdcanthro#multithreading}.

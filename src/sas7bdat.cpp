@@ -13,6 +13,7 @@
 //                       variables read as factors in parallel, then other
 //                       character variables on R's main thread.
 //   C_sas7bdat_levels   makes the strings for a factor's distinct values.
+//   C_sas7bdat_text     makes a character variable from its codes.
 //   C_sas7bdat_recode   renumbers factor codes once the levels are sorted.
 //   C_sas7bdat_inflate  finds the rows of a compressed file on a block of
 //                       pages and decompresses them (RLE or RDC), several
@@ -35,14 +36,17 @@
 //   max_rows    double: stop after this many rows (Inf for all)
 //   out         list, one vector per variable, made by R for the whole
 //               result; rows are written into it. Double for a numeric
-//               variable; for a character variable either character, or
-//               integer to read it as factor codes (see Factors)
+//               variable; for a character variable integer, to read it as
+//               codes (see Factors and Repeated text), or character, to make
+//               an R string for every row
 //   out_start   double: number of rows already filled in `out`
 //   nthreads    integer: OpenMP threads for numeric variables and factors
 //   lev         list, one element per variable: for a factor, a raw vector
 //               with room for fmax distinct values of col_width bytes
 //   nlev        integer, one per variable: distinct values found so far
-//   fmax        integer: most distinct values a factor may have
+//   fmax        integer: most distinct values a factor may have (0: none)
+//   seen        list, one element per variable, NULL at first: the distinct
+//               values of character variables (see Repeated text)
 //
 // Returns the number of rows written (a double).
 //
@@ -69,9 +73,29 @@
 // Its distinct values are kept as raw bytes in lev[[j]] and counted in
 // nlev[j]; both are updated in place, so they carry over between batches.
 // If a value would be number fmax + 1, the variable is not a factor after
-// all: nlev[j] is set to -1, out[[j]] is replaced by a character vector, the
-// rows already read are filled in from their codes, and this and later
-// batches are decoded as text. No part of the file is read twice.
+// all: nlev[j] is set to -1, the values found so far go into a table in
+// seen[[j]], and this and later batches are decoded as text. No part of the
+// file is read twice.
+//
+// Repeated text: making an R string is slow, because R looks each one up in a
+// table shared by the whole session. A value that repeats (a child's ID on
+// every visit) needs that only once. So a character variable that is not a
+// factor is also read as codes, and its distinct values are kept between
+// batches in seen[[j]]; C_sas7bdat_text() makes the character vector at the
+// end. Waiting until then also saves time in R's garbage collector, which
+// would otherwise look through the unfinished vector again and again.
+//   seen[[j]] is list(slots, strings, count). `strings` holds the distinct
+//   strings, `count` of them, in order of first appearance; a code is a
+//   1-based position in it. `slots` is a hash table (open addressing, a power
+//   of 2 in size, at most half full); a slot holds 32 bits of the hash and a
+//   code (0 = empty).
+// Equal hashes are never taken as equal values: the bytes are always compared.
+// It is all ordinary R memory, so nothing leaks when an error jumps out.
+// If at least 90% of the values are new after a quarter of the rows (IDs with
+// one row each), or there are more than SEEN_MAX of them, the table does not
+// pay for itself: out[[j]] is replaced by a character vector, the rows already
+// read are filled in, seen[[j]] is set to FALSE, and a string is made for each
+// row from then on. The result is the same either way.
 //
 // Threads: before any decoding, a single pass works out where each page's
 // rows go in the output (allowing for deleted rows and max_rows). Each page
@@ -175,6 +199,208 @@ static SEXP field_string(const unsigned char *b, int w, char *buf) {
   return Rf_mkCharLenCE(s, len, ascii ? CE_NATIVE : CE_BYTES);
 }
 
+// ---- repeated text (see the notes at the top) -----------------------------
+
+struct seen_slot { uint32_t hash, code; };
+static const int64_t SEEN_MAX = (int64_t) 1 << 26;  // most distinct values kept
+static const int64_t SEEN_FIRST = 512;              // slots to begin with
+static const int CHUNK = 256;                       // rows handled at a time
+
+#if defined(__GNUC__) || defined(__clang__)
+#define SB_PREFETCH(p) __builtin_prefetch(p)
+#else
+#define SB_PREFETCH(p) ((void) 0)
+#endif
+
+// Pointers into one table. They stay valid while the table is in `seen`, and
+// must be set again (seen_open) after it has grown.
+struct seen_view {
+  seen_slot *slot;
+  uint32_t mask;      // number of slots - 1
+  SEXP strings;
+  double *count;
+};
+
+// A new table with nslot slots and room for nslot / 2 strings.
+static SEXP seen_new(int64_t nslot) {
+  SEXP a = PROTECT(Rf_allocVector(VECSXP, 3));
+  SET_VECTOR_ELT(a, 0, Rf_allocVector(RAWSXP, (R_xlen_t) (nslot * (int64_t) sizeof(seen_slot))));
+  std::memset(RAW(VECTOR_ELT(a, 0)), 0, (size_t) nslot * sizeof(seen_slot));
+  SET_VECTOR_ELT(a, 1, Rf_allocVector(STRSXP, (R_xlen_t) (nslot / 2)));
+  SET_VECTOR_ELT(a, 2, Rf_ScalarReal(0));
+  UNPROTECT(1);
+  return a;
+}
+
+// Check that x is a well-formed table, and point to its parts.
+static seen_view seen_open(SEXP x) {
+  seen_view v = {NULL, 0, R_NilValue, NULL};
+  bool ok = TYPEOF(x) == VECSXP && XLENGTH(x) == 3 &&
+    TYPEOF(VECTOR_ELT(x, 0)) == RAWSXP && TYPEOF(VECTOR_ELT(x, 1)) == STRSXP &&
+    TYPEOF(VECTOR_ELT(x, 2)) == REALSXP && XLENGTH(VECTOR_ELT(x, 2)) == 1;
+  if (ok) {
+    const int64_t nb = (int64_t) XLENGTH(VECTOR_ELT(x, 0)),
+                  ns = nb / (int64_t) sizeof(seen_slot);
+    const double c = REAL(VECTOR_ELT(x, 2))[0];
+    ok = ns >= 2 && ns <= 4 * SEEN_MAX && (ns & (ns - 1)) == 0 &&
+      ns * (int64_t) sizeof(seen_slot) == nb &&
+      (int64_t) XLENGTH(VECTOR_ELT(x, 1)) == ns / 2 &&
+      c >= 0 && c <= (double) (ns / 2) && c == (double) (int64_t) c;
+    v.slot = (seen_slot *) RAW(VECTOR_ELT(x, 0));
+    v.mask = (uint32_t) (ns - 1);
+    v.strings = VECTOR_ELT(x, 1);
+    v.count = REAL(VECTOR_ELT(x, 2));
+  }
+  if (!ok) Rf_error("internal error: invalid text table");
+  return v;
+}
+
+// The code of the len bytes at b (hash h), or 0 if they are not in the table.
+// *at is set to the slot where the search ended.
+static inline uint32_t seen_find(const seen_view &v, const unsigned char *b,
+                                 uint32_t len, uint32_t h, uint32_t *at) {
+  uint32_t q = h & v.mask;
+  const uint32_t q0 = q;
+  while (v.slot[q].code) {
+    if (v.slot[q].hash == h) {
+      const uint32_t c = v.slot[q].code;
+      if ((double) c > *v.count) Rf_error("internal error: invalid text table");
+      SEXP z = STRING_ELT(v.strings, (R_xlen_t) c - 1);
+      if ((uint64_t) XLENGTH(z) == len && std::memcmp(CHAR(z), b, len) == 0) {
+        *at = q;
+        return c;
+      }
+    }
+    q = (q + 1) & v.mask;
+    if (q == q0) Rf_error("internal error: invalid text table");
+  }
+  *at = q;
+  return 0;
+}
+
+static inline uint32_t text_length(const unsigned char *b, int w) {
+  while (w > 0 && (b[w - 1] == ' ' || b[w - 1] == 0)) w--;
+  return (uint32_t) w;
+}
+
+// The code of a field that is not in the table as it stands (len and h: its
+// trimmed length and hash): add it, enlarging the table seen[[j]] if needed.
+// Returns 0 if the table is full. buf must hold len bytes.
+static uint32_t seen_add(SEXP seen, R_xlen_t j, seen_view *v,
+                         const unsigned char *b, uint32_t len, uint32_t h,
+                         char *buf) {
+  uint32_t q;
+  if (len > 0 && std::memchr(b, 0, len) != NULL) {
+    // NUL bytes inside the text become blanks; look it up in that form.
+    for (uint32_t t = 0; t < len; t++) buf[t] = b[t] ? (char) b[t] : ' ';
+    b = (const unsigned char *) buf;
+    h = (uint32_t) field_hash(b, (int) len);
+  }
+  const uint32_t c = seen_find(*v, b, len, h, &q);
+  if (c) return c;
+  const int64_t cnt = (int64_t) *v->count, ns = (int64_t) v->mask + 1;
+  if (cnt >= SEEN_MAX) return 0;
+  if (2 * (cnt + 1) > ns) {
+    SEXP x = PROTECT(seen_new(2 * ns));
+    seen_view n = seen_open(x);
+    for (int64_t i = 0; i < ns; i++) {
+      if (!v->slot[i].code) continue;
+      uint32_t s = v->slot[i].hash & n.mask;
+      while (n.slot[s].code) s = (s + 1) & n.mask;
+      n.slot[s] = v->slot[i];
+    }
+    for (R_xlen_t i = 0; i < (R_xlen_t) cnt; i++)
+      SET_STRING_ELT(n.strings, i, STRING_ELT(v->strings, i));
+    *n.count = (double) cnt;
+    SET_VECTOR_ELT(seen, j, x);       // now protected by `seen`
+    UNPROTECT(1);
+    *v = n;
+    q = h & v->mask;
+    while (v->slot[q].code) q = (q + 1) & v->mask;
+  }
+  bool ascii = true;
+  for (uint32_t t = 0; t < len; t++) if (b[t] > 127) { ascii = false; break; }
+  SET_STRING_ELT(v->strings, (R_xlen_t) cnt,
+                 Rf_mkCharLenCE((const char *) b, (int) len, ascii ? CE_NATIVE : CE_BYTES));
+  v->slot[q].hash = h;
+  v->slot[q].code = (uint32_t) cnt + 1;
+  *v->count = (double) (cnt + 1);
+  return (uint32_t) cnt + 1;
+}
+
+// A character vector of length n from the first m codes; the rest is "".
+static SEXP codes_to_text(const int *code, int64_t m, R_xlen_t n, SEXP strings,
+                          int64_t count) {
+  SEXP x = PROTECT(Rf_allocVector(STRSXP, n));
+  for (int64_t i = 0; i < m; i++) {
+    if (code[i] < 1 || code[i] > count)
+      Rf_error("internal error: text code out of range");
+    if (i + 16 < m && code[i + 16] >= 1 && code[i + 16] <= count)
+      SB_PREFETCH((const char *) STRING_ELT(strings, code[i + 16] - 1));
+    SET_STRING_ELT(x, (R_xlen_t) i, STRING_ELT(strings, code[i] - 1));
+  }
+  UNPROTECT(1);
+  return x;
+}
+
+// Decode n (at most CHUNK) text fields of w bytes at rows[i] + off into
+// out[[j]], from element `at`.
+static void text_chunk(const unsigned char **rows, int n, int off, int w,
+                       SEXP out, SEXP seen, R_xlen_t j, int64_t at, char *buf) {
+  SEXP col = VECTOR_ELT(out, j);
+  int i = 0;
+  if (TYPEOF(col) == INTSXP) {
+    seen_view v = seen_open(VECTOR_ELT(seen, j));
+    // Hash every field first, then fetch the memory that will be needed (the
+    // slot, then the string it points to), so that the lookups do not each
+    // wait for memory. This affects only the speed.
+    uint32_t h[CHUNK], len[CHUNK];
+    for (int k = 0; k < n; k++) {
+      const unsigned char *b = rows[k] + off;
+      len[k] = text_length(b, w);
+      h[k] = (uint32_t) field_hash(b, (int) len[k]);
+      SB_PREFETCH(&v.slot[h[k] & v.mask]);
+    }
+    for (int k = 0; k < n; k++) {
+      const seen_slot s = v.slot[h[k] & v.mask];
+      if (s.code && s.hash == h[k] && (double) s.code <= *v.count)
+        SB_PREFETCH((const char *) STRING_ELT(v.strings, (R_xlen_t) s.code - 1));
+    }
+    int *code = INTEGER(col) + at;
+    for (; i < n; i++) {
+      const unsigned char *b = rows[i] + off;
+      uint32_t q, c = seen_find(v, b, len[i], h[i], &q);
+      if (!c) c = seen_add(seen, j, &v, b, len[i], h[i], buf);
+      if (!c) break;                                   // the table is full
+      code[i] = (int) c;
+    }
+    const int64_t done = at + i;
+    const R_xlen_t N = XLENGTH(col);
+    if (i == n && !(done >= 20000 && done >= (int64_t) N / 4 && done < (int64_t) N &&
+                    *v.count > 0.9 * (double) done)) return;
+    // Not worth it: change to one string per row.
+    col = codes_to_text(INTEGER(col), done, N, v.strings, (int64_t) *v.count);
+    SET_VECTOR_ELT(out, j, col);
+    SET_VECTOR_ELT(seen, j, Rf_ScalarLogical(0));
+  }
+  for (; i < n; i++)
+    SET_STRING_ELT(col, (R_xlen_t) (at + i), field_string(rows[i] + off, w, buf));
+}
+
+// out[[j]] (j is 1-based), codes for the elements of `strings`, becomes a
+// character vector.
+extern "C" SEXP C_sas7bdat_text(SEXP out, SEXP j_, SEXP strings) {
+  const int j = Rf_asInteger(j_);
+  if (TYPEOF(out) != VECSXP || j == NA_INTEGER || j < 1 || j > XLENGTH(out) ||
+      TYPEOF(strings) != STRSXP || TYPEOF(VECTOR_ELT(out, j - 1)) != INTSXP)
+    Rf_error("internal error: invalid text arguments");
+  SEXP col = VECTOR_ELT(out, j - 1);
+  SET_VECTOR_ELT(out, j - 1,
+                 codes_to_text(INTEGER(col), (int64_t) XLENGTH(col), XLENGTH(col),
+                               strings, (int64_t) XLENGTH(strings)));
+  return R_NilValue;
+}
+
 // Strings for the distinct raw fields in lev (n of them, w bytes each).
 extern "C" SEXP C_sas7bdat_levels(SEXP lev, SEXP n_, SEXP w_) {
   const int n = Rf_asInteger(n_), w = Rf_asInteger(w_);
@@ -230,7 +456,8 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
                                   SEXP col_width, SEXP col_numeric,
                                   SEXP big_endian, SEXP max_rows,
                                   SEXP out, SEXP out_start, SEXP nthreads,
-                                  SEXP lev, SEXP nlev, SEXP fmax) {
+                                  SEXP lev, SEXP nlev, SEXP fmax,
+                                  SEXP seen) {
   // ---- argument types --------------------------------------------------
   if (TYPEOF(pages) != RAWSXP)
     Rf_error("internal error: 'pages' must be a raw vector");
@@ -311,29 +538,28 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
   // page p, i.e. where page p's first kept row goes in the output.
   int64_t *first_row = (int64_t *) R_alloc((size_t) npg + 1, sizeof(int64_t));
   int64_t *first_out = (int64_t *) R_alloc((size_t) npg + 1, sizeof(int64_t));
-  int64_t kept = 0, seen = 0;
+  int64_t kept = 0, passed = 0;
   for (R_xlen_t p = 0; p < npg; p++) {
-    first_row[p] = seen;
+    first_row[p] = passed;
     first_out[p] = kept;
     if (pkeep) {
       for (int i = 0; i < pcnt[p]; i++) {
-        const int kv = pkeep[seen + i];
+        const int kv = pkeep[passed + i];
         if (kv == NA_LOGICAL) Rf_error("internal error: NA in 'keep'");
         if (kv) kept++;
       }
     } else {
       kept += pcnt[p];
     }
-    seen += pcnt[p];
+    passed += pcnt[p];
   }
   const int64_t n_out = (mx_d < (double) kept) ? (int64_t) mx_d : kept;
 
   // ---- output: R's vectors, filled from row `start` ----------------------
-  // num[] and chr[] point to the vectors in `out` (which R keeps alive).
+  // num[] and fac[] point into the vectors in `out` (which R keeps alive).
   if (TYPEOF(out) != VECSXP || XLENGTH(out) != ncol)
     Rf_error("internal error: 'out' must be a list with one vector per variable");
   double **num = (double **) R_alloc((size_t) ncol + 1, sizeof(double *));
-  SEXP *chr = (SEXP *) R_alloc((size_t) ncol + 1, sizeof(SEXP));
   int *numj = (int *) R_alloc((size_t) ncol + 1, sizeof(int));
   int *chrj = (int *) R_alloc((size_t) ncol + 1, sizeof(int));
   int n_num = 0, n_chr = 0, n_fac = 0;
@@ -345,18 +571,20 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
   if (maxl == NA_INTEGER || maxl < 0 || maxl > 10000 || TYPEOF(lev) != VECSXP ||
       XLENGTH(lev) != ncol || TYPEOF(nlev) != INTSXP || XLENGTH(nlev) != ncol)
     Rf_error("internal error: invalid factor arguments");
+  if (TYPEOF(seen) != VECSXP || XLENGTH(seen) != ncol)
+    Rf_error("internal error: 'seen' must be a list, one element per variable");
   int *pnl = INTEGER(nlev);
   int nslot = 16;
   while (nslot < 4 * maxl) nslot *= 2;
   for (R_xlen_t j = 0; j < ncol; j++) {
     SEXP col = VECTOR_ELT(out, j);
-    const bool isf = !cnum[j] && TYPEOF(col) == INTSXP;
-    if ((TYPEOF(col) != (cnum[j] ? REALSXP : STRSXP) && !isf) ||
+    const bool isc = !cnum[j] && TYPEOF(col) == INTSXP;   // read as codes
+    const bool isf = isc && maxl > 0 && pnl[j] != -1;     // of a factor
+    if ((TYPEOF(col) != (cnum[j] ? REALSXP : STRSXP) && !isc) ||
         (int64_t) XLENGTH(col) < start + n_out || MAYBE_SHARED(col))
       Rf_error("internal error: output vector %lld has the wrong type or "
                "length, or is shared", (long long) j + 1);
     num[j] = cnum[j] ? REAL(col) : NULL;
-    chr[j] = col;
     if (isf) {
       SEXP L = VECTOR_ELT(lev, j);
       if (TYPEOF(L) != RAWSXP || (int64_t) XLENGTH(L) < (int64_t) maxl * cwid[j] ||
@@ -372,7 +600,17 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
         slot[j][q] = l + 1;
       }
       facj[n_fac++] = (int) j;
-    } else if (cnum[j]) numj[n_num++] = (int) j; else chrj[n_chr++] = (int) j;
+    } else if (cnum[j]) {
+      numj[n_num++] = (int) j;
+    } else {
+      if (isc) {
+        // (codes of earlier rows without their table would mean nothing)
+        if (Rf_isNull(VECTOR_ELT(seen, j)) && start == 0)
+          SET_VECTOR_ELT(seen, j, seen_new(SEEN_FIRST));
+        seen_open(VECTOR_ELT(seen, j));                   // check it
+      }
+      chrj[n_chr++] = (int) j;
+    }
   }
   // Scratch space for a string with an embedded NUL. R_alloc() memory is
   // freed by R, also when an error jumps out of this function.
@@ -443,43 +681,52 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
         }
       }
     }
-    // Too many values: turn the rows already read into strings, and let the
-    // character pass below decode this batch.
+    // Too many values: put those found so far in a table, renumber the rows
+    // already read, and let the text pass below decode this batch.
     for (int c = 0; c < n_fac; c++) {
       const int j = facj[c], w = cwid[j];
       if (pnl[j] >= 0) continue;
-      SEXP ls = PROTECT(Rf_allocVector(STRSXP, maxl));
-      if (start > 0) for (int l = 0; l < maxl; l++)
-        SET_STRING_ELT(ls, l, field_string(levb[j] + (int64_t) l * w, w, buf));
-      SEXP x = PROTECT(Rf_allocVector(STRSXP, XLENGTH(VECTOR_ELT(out, j))));
+      SET_VECTOR_ELT(seen, j, seen_new(SEEN_FIRST));
+      seen_view v = seen_open(VECTOR_ELT(seen, j));
+      int *map = (int *) R_alloc((size_t) maxl, sizeof(int));
+      if (start > 0) for (int l = 0; l < maxl; l++) {
+        const unsigned char *b = levb[j] + (int64_t) l * w;
+        const uint32_t len = text_length(b, w);
+        map[l] = (int) seen_add(seen, j, &v, b, len, (uint32_t) field_hash(b, (int) len), buf);
+      }
       for (int64_t i = 0; i < start; i++) {
         const int cd = fac[j][i];
         if (cd < 1 || cd > maxl) Rf_error("internal error: factor code out of range");
-        SET_STRING_ELT(x, (R_xlen_t) i, STRING_ELT(ls, cd - 1));
+        fac[j][i] = map[cd - 1];
       }
-      SET_VECTOR_ELT(out, j, x);
-      UNPROTECT(2);
-      chr[j] = x;
       chrj[n_chr++] = j;
     }
   }
 
   // ---- character variables: serial, on R's main thread -------------------
+  // CHUNK rows at a time, one variable after the other.
   if (n_chr > 0) {
+    const unsigned char *rows[CHUNK];
+    int nr = 0;                          // rows waiting in rows[]
+    int64_t k = 0;                       // rows written
     for (R_xlen_t p = 0; p < npg; p++) {
-      int64_t k = first_out[p], row = first_row[p];
+      int64_t row = first_row[p];
       const unsigned char *r = base + (int64_t) pidx[p] * ps + pst[p];
-      for (int i = 0; i < pcnt[p] && k < n_out; i++, row++, r += rl) {
+      for (int i = 0; i < pcnt[p] && k + nr < n_out; i++, row++, r += rl) {
         if (pkeep && !pkeep[row]) continue;
-        for (int c = 0; c < n_chr; c++) {
-          const int j = chrj[c];
-          const unsigned char *b = r + coff[j];
-          SET_STRING_ELT(chr[j], (R_xlen_t) (start + k),
-                         field_string(b, cwid[j], buf));
-        }
-        k++;
+        rows[nr++] = r;
+        if (nr < CHUNK) continue;
+        for (int c = 0; c < n_chr; c++)
+          text_chunk(rows, nr, coff[chrj[c]], cwid[chrj[c]], out, seen, chrj[c],
+                     start + k, buf);
+        k += nr;
+        nr = 0;
       }
     }
+    if (nr > 0)
+      for (int c = 0; c < n_chr; c++)
+        text_chunk(rows, nr, coff[chrj[c]], cwid[chrj[c]], out, seen, chrj[c],
+                   start + k, buf);
   }
 
   return Rf_ScalarReal((double) n_out);

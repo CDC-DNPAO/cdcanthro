@@ -109,10 +109,7 @@ fread_sas <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
     if (is.factor(x)) {
       if (labels && nzchar(v$label[j])) setattr(x, "label", v$label[j])
       next
-    } else if (is.character(x)) {
-      i <- which(Encoding(x) == "bytes")
-      if (length(i)) x[i] <- iconv(x[i], m$encoding, "UTF-8", sub = "?")
-    } else if (dates) {
+    } else if (dates && is.numeric(x)) {
       x <- sb_as_date(x, v$format[j])
     }
     if (labels && nzchar(v$label[j])) attr(x, "label") <- v$label[j]
@@ -212,13 +209,17 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
   v <- m$vars
   out <- lapply(sel, function(j)
     if (v$type[j] == "double") numeric(N)
-    else if (factor_levels > 0L && N > 0) integer(N) else character(N))
+    else if (N > 0) integer(N) else character(N))   # text is read as codes
   # Tables of distinct values, filled in place by the C++ code (see
   # "Factors" in src/sas7bdat.cpp). A file cannot have more values than rows.
   factor_levels <- as.integer(min(factor_levels, N))
   lev <- lapply(sel, function(j) if (v$type[j] != "double" && factor_levels > 0L)
     raw(as.numeric(factor_levels) * v$width[j]))
   nlev <- integer(length(sel))
+  # Distinct values of the other character variables, so that a value that
+  # repeats (an ID on many rows) is made into an R string only once; also
+  # filled in place (see "Repeated text" in src/sas7bdat.cpp).
+  seen_text <- vector("list", length(sel))
   if (N == 0) return(list(cols = out, n = 0))
   use_c <- .Platform$OS.type != "windows" &&
     !isTRUE(getOption("cdcanthro.sas_readbin"))
@@ -257,10 +258,11 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
     }
     r <- if (comp)
       sb_batch_compressed(P, m, sel, N - filled, out, filled, nthreads, lev,
-                          nlev, factor_levels, started, rows_per_vpage)
+                          nlev, factor_levels, started, rows_per_vpage,
+                          seen_text)
     else
       sb_batch(P, np, m, sel, seen, N - filled, out, filled, nthreads,
-               lev, nlev, factor_levels)
+               lev, nlev, factor_levels, seen_text)
     if (!is.null(r$unsupported)) return(list(unsupported = r$unsupported))
     if (comp) {
       started <- r$started
@@ -275,13 +277,28 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
       "a compressed file in which ", format(found, big.mark = ","),
       " rows were found but the header says ",
       format(m$n_rows, big.mark = ","))))
-  if (factor_levels > 0L && filled == N) {
-    # Variables still integer are factors: make the levels, then renumber.
+  if (filled < N) return(list(cols = out, n = filled))   # an error, later
+  utf8 <- function(s) {
+    i <- which(Encoding(s) == "bytes")
+    if (length(i)) s[i] <- iconv(s[i], m$encoding, "UTF-8", sub = "?")
+    s
+  }
+  # Text: codes become strings, here in the same list `out`. A variable with
+  # mostly different values is a character vector already.
+  text <- v$type[sel] != "double" & (factor_levels == 0L | nlev < 0L)
+  for (k in which(text)) {
+    if (is.integer(out[[k]])) {
+      s <- seen_text[[k]]                   # list(slots, strings, count)
+      .Call(C_sas7bdat_text, out, k, utf8(s[[2L]][seq_len(s[[3L]])]))
+      seen_text[k] <- list(NULL)
+    }
+  }
+  if (factor_levels > 0L) {
+    # Factors: make the levels, then renumber.
     maps <- levs <- vector("list", length(sel))
     for (k in which(vapply(out, is.integer, NA))) {
-      s <- .Call(C_sas7bdat_levels, lev[[k]], nlev[k], as.integer(v$width[sel[k]]))
-      i <- which(Encoding(s) == "bytes")
-      if (length(i)) s[i] <- iconv(s[i], m$encoding, "UTF-8", sub = "?")
+      s <- utf8(.Call(C_sas7bdat_levels, lev[[k]], nlev[k],
+                      as.integer(v$width[sel[k]])))
       levs[[k]] <- sort(unique(s), method = "radix")
       maps[[k]] <- match(s, levs[[k]])
     }
@@ -291,13 +308,17 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
       setattr(out[[k]], "class", "factor")
     }
   }
+  # Text made row by row, not yet converted (the rest is ASCII or UTF-8)
+  for (k in which(text & vapply(seen_text, is.logical, NA)))
+    out[[k]] <- utf8(out[[k]])
   list(cols = out, n = filled)
 }
 
 # Work out where the rows are on each page of a batch, then decode them in C.
 sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
                      nthreads = 1L, lev = vector("list", length(sel)),
-                     nlev = integer(length(sel)), factor_levels = 0L) {
+                     nlev = integer(length(sel)), factor_levels = 0L,
+                     seen_text = vector("list", length(sel))) {
   e <- m$endian
   ps <- m$page_size
   pos <- (seq_len(np) - 1) * ps            # 0-based start of each page in P
@@ -359,7 +380,7 @@ sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
              as.integer(v$offset[sel]), as.integer(v$width[sel]),
              v$type[sel] == "double", identical(e, "big"),
              as.double(max_rows), out, as.double(out_start),
-             as.integer(nthreads), lev, nlev, factor_levels)
+             as.integer(nthreads), lev, nlev, factor_levels, seen_text)
   list(n = n, n_all = n_all)
 }
 
@@ -369,7 +390,8 @@ sb_batch <- function(P, np, m, sel, seen, max_rows, out, out_start,
 # decode with certainty comes back as list(unsupported = <reason>), and the
 # file is then read with haven.
 sb_batch_compressed <- function(P, m, sel, max_rows, out, out_start, nthreads,
-                                lev, nlev, factor_levels, started, rows_per_vpage) {
+                                lev, nlev, factor_levels, started, rows_per_vpage,
+                                seen_text = vector("list", length(sel))) {
   z <- .Call(C_sas7bdat_inflate, P, as.double(m$page_size),
              as.integer(c(m$u64, m$endian == "big")), as.double(m$row_len),
              match(m$compression, c("RLE", "RDC")), as.double(max_rows),
@@ -387,7 +409,7 @@ sb_batch_compressed <- function(P, m, sel, max_rows, out, out_start, nthreads,
                as.integer(v$offset[sel]), as.integer(v$width[sel]),
                v$type[sel] == "double", identical(m$endian, "big"),
                as.double(max_rows), out, as.double(out_start),
-               as.integer(nthreads), lev, nlev, factor_levels)
+               as.integer(nthreads), lev, nlev, factor_levels, seen_text)
     if (k != n) stop("internal error: decoded ", k, " of ", n, " rows",
                      call. = FALSE)
   }

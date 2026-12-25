@@ -21,9 +21,12 @@
   formats as haven does, and keeps variable labels. Variable names that are
   not syntactic in R get a leading ".": names starting with "_" (_TYPE_
   becomes ._TYPE_) and R's reserved words (if becomes .if). Character
-  variables with 10 or fewer distinct values are returned as factors, which is
-  much faster than reading them as character; change the limit with factor_levels
-  (0 for no factors). Files compressed with COMPRESS=CHAR (RLE) or
+  variables with 10 or fewer distinct values are returned as factors; change
+  the limit with factor_levels (0 for no factors). For other character
+  variables, each distinct value is made into an R string only once, which is
+  faster when values repeat, such as IDs of children with several visits (on a
+  file with 20 million rows and 2 million IDs, about 3 times faster than haven
+  with the rows in random order). Files compressed with COMPRESS=CHAR (RLE) or
   COMPRESS=BINARY (RDC) are decompressed in compiled code, on several threads
   (on a 2-million-row file, 4 to 5 times faster than haven with all variables,
   and 8 to 9 times with only the numeric ones). It decodes only what the

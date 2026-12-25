@@ -34,7 +34,7 @@ in very large (eg, 100 M records) datasets.
 `fread_sas()` ("fast read SAS") reads SAS data files (.sas7bdat) into a
 data.table using compiled C++. The function can also use OpenMP multi-threading for
 numeric variables and SAS character variables are converted to factors with the
-factor_levels argument. Factors are read much faster than are character variables. 
+factor_levels argument. Character variables with values that repeat, such as IDs, are also read quickly. 
 `fread_sas()` is more than 10 times faster than `haven::read_sas()` for numeric data.
 
 Use of AI. Parts of cdcanthro, including all the code for `fread_sas()`, 

@@ -20,6 +20,9 @@
 # 9. Compressed files: decoded exactly like their uncompressed twin, each
 #    RLE and RDC command checked on hand-made rows, and every case in which
 #    the readers disagree, or the file is unusual, handed to haven.
+# 10. Repeated text: reading text as codes, with a table of the distinct
+#    values, gives the same strings as making one for every row, also when
+#    the table grows or is given up part-way; invalid tables are errors.
 
 sas_fixture <- function(f) test_path("fixtures", "sas7bdat", f)
 # All text as character: for tests that compare text with other sources.
@@ -362,7 +365,8 @@ decode <- function(pages = as.raw(seq_len(64) %% 251), page_size = 64,
                    numeric = TRUE, big = FALSE, max_rows = Inf, out = NULL,
                    out_start = 0, nthreads = 1L,
                    lev = vector("list", length(offset)),
-                   nlev = integer(length(offset)), fmax = 0L) {
+                   nlev = integer(length(offset)), fmax = 0L,
+                   seen = vector("list", length(offset))) {
   if (is.null(out)) {
     n <- if (is.null(keep)) sum(row_count) else sum(keep, na.rm = TRUE)
     out <- lapply(numeric, function(x) if (isFALSE(x)) character(n) else numeric(n))
@@ -370,8 +374,8 @@ decode <- function(pages = as.raw(seq_len(64) %% 251), page_size = 64,
   n <- .Call(cdcanthro:::C_sas7bdat_decode, pages, page_size, page_idx,
              row_start, row_count, keep, row_len, offset, width, numeric,
              big, max_rows, out, out_start, nthreads,
-             lev, nlev, fmax)
-  list(n = n, out = out)
+             lev, nlev, fmax, seen)
+  list(n = n, out = out, seen = seen)
 }
 
 test_that("the decoder rejects every out-of-range request", {
@@ -734,12 +738,16 @@ test_that("the C++ factor code checks its arguments", {
     do.call(decode, a)
   }
   expect_identical(dec()$out[[1]], c(1L, 2L, 1L, 3L))
-  expect_identical(dec(fmax = 2L)$out[[1]], c("aa", "bb", "aa", "cc"))
+  # one value too many: codes for the table of distinct strings instead
+  r <- dec(fmax = 2L)
+  expect_identical(r$seen[[1]][[2]][r$out[[1]]], c("aa", "bb", "aa", "cc"))
   expect_error(dec(lev = list(raw(5))), "invalid level table")
   expect_error(dec(lev = list(NULL)), "invalid level table")
   expect_error(dec(lev = list()), "invalid factor arguments")
   expect_error(dec(nlev = 4L), "invalid level table")
-  expect_error(dec(nlev = -1L), "invalid level table")
+  expect_error(dec(nlev = -2L), "invalid level table")
+  expect_error(dec(nlev = -1L, out = list(integer(5)), out_start = 1),
+               "invalid text table")
   expect_error(dec(nlev = 0), "invalid factor arguments")
   expect_error(dec(fmax = NA_integer_), "invalid factor arguments")
   expect_error(dec(fmax = 10001L), "invalid factor arguments")
@@ -969,4 +977,168 @@ test_that("compressed files agree with haven, when haven is installed", {
     h <- haven::read_sas(sas_fixture(f))
     expect_equal(as.data.frame(x), as.data.frame(h), ignore_attr = TRUE)
   }
+})
+
+# ---- 10. repeated text ----------------------------------------------------
+
+# Text that is not a factor is read as codes and made into strings at the end.
+# decode() with a character vector in `out` makes a string for every row
+# instead, without the table of distinct values: the two must always agree.
+
+# One page of fixed-width text; `x` is a list of raw vectors or strings.
+text_page <- function(x, w) {
+  as.raw(unlist(lapply(x, function(z) {
+    b <- if (is.raw(z)) z else charToRaw(z)
+    as.integer(c(b, rep(as.raw(32), w - length(b))))
+  })))
+}
+
+# Decode the rows in batches of `by`, as codes, and make the strings.
+by_codes <- function(b, w, by, keep = NULL, fmax = 0L, max_rows = Inf) {
+  n <- length(b) / w
+  total <- min(if (is.null(keep)) n else sum(keep), max_rows)
+  out <- list(integer(total))
+  seen <- vector("list", 1)
+  nlev <- 0L + integer(1)
+  lev <- list(if (fmax > 0L) raw(fmax * w))
+  at <- 0
+  for (i in seq(1, n, by = by)) {
+    j <- i:min(n, i + by - 1)
+    p <- b[((i - 1) * w + 1):(max(j) * w)]
+    r <- decode(p, as.numeric(length(p)), 0L, 0L, length(j), if (!is.null(keep)) keep[j],
+                as.numeric(w), 0L, w, FALSE, max_rows = total - at, out = out,
+                out_start = at, lev = lev, nlev = nlev, fmax = fmax, seen = seen)
+    at <- at + r$n
+  }
+  expect_identical(at, as.numeric(total))
+  coded <- is.integer(out[[1]])
+  if (coded && nlev != -1L && fmax > 0L)
+    return(list(x = .Call(cdcanthro:::C_sas7bdat_levels, lev[[1]], nlev, w)[out[[1]]],
+                coded = NA))
+  if (coded) .Call(cdcanthro:::C_sas7bdat_text, out, 1L,
+                   seen[[1]][[2]][seq_len(seen[[1]][[3]])])
+  list(x = out[[1]], coded = coded)
+}
+
+by_rows <- function(b, w, keep = NULL, max_rows = Inf)
+  decode(b, as.numeric(length(b)), 0L, 0L, as.integer(length(b) / w), keep,
+         as.numeric(w), 0L, w, FALSE,
+         max_rows = max_rows,
+         out = list(character(min(if (is.null(keep)) length(b) / w else sum(keep),
+                                  max_rows))))$out[[1]]
+
+test_that("text read as codes is the same as text read row by row", {
+  # NUL bytes inside and at the end, blanks, bytes above 127, empty fields:
+  # several byte patterns stand for the same string.
+  odd <- list("a", as.raw(c(97, 0, 0)), as.raw(c(97, 0, 98)), "a b", " a", "",
+              as.raw(c(0, 0, 0)), as.raw(c(0, 97)), as.raw(c(99, 233)),
+              as.raw(c(99, 0, 233)), as.raw(c(99, 32, 233)), "abc", "ab", "abd")
+  set.seed(1)
+  b <- text_page(sample(odd, 3000, TRUE), 3)
+  ref <- by_rows(b, 3L)
+  expect_true(all(c("a", "a b", " a", "", "abc") %in% ref))
+  keep <- sample(c(TRUE, FALSE), 3000, TRUE)
+  for (by in c(1, 7, 255, 256, 257, 3000)) for (fmax in c(0L, 1L, 5L, 9L, 100L)) {
+    expect_identical(by_codes(b, 3L, by, fmax = fmax)$x, ref)
+    expect_identical(by_codes(b, 3L, by, keep, fmax)$x, ref[keep])
+    expect_identical(by_codes(b, 3L, by, keep, fmax, 700)$x, ref[keep][1:700])
+  }
+  expect_true(by_codes(b, 3L, 256)$coded)
+})
+
+test_that("the table of distinct values grows, and stops when not useful", {
+  set.seed(2)
+  n <- 50000
+  id <- function(i) sprintf("%-12s", paste0("ID", i))
+  cases <- list(
+    repeated = list(sample(9000, n, TRUE), TRUE),      # grows from 512 slots
+    sorted   = list(sort(sample(9000, n, TRUE)), TRUE),
+    unique   = list(sample(n), FALSE),                 # switched off part-way
+    twice    = list(c(sample(n / 2), sample(n / 2)), FALSE),
+    late     = list(c(rep(1:100, 150), 101:(n - 14900)), TRUE))
+  for (k in names(cases)) {
+    x <- id(cases[[k]][[1]])
+    b <- charToRaw(paste(x, collapse = ""))
+    want <- sub(" +$", "", x)
+    for (by in c(3000, n)) for (fmax in c(0L, 50L)) {
+      r <- by_codes(b, 12L, by, fmax = fmax)
+      expect_identical(r$x, want, label = paste(k, by, fmax))
+      expect_identical(r$coded, cases[[k]][[2]], label = paste(k, by, fmax, "coded"))
+    }
+  }
+})
+
+test_that("invalid tables of text are errors", {
+  b <- charToRaw("aabbccaa")
+  go <- function(seen, out = list(integer(4)))
+    decode(b, 8, 0L, 0L, 4L, NULL, 2, 0L, 2L, FALSE, out = out, seen = seen)
+  good <- function() {
+    s <- vector("list", 1)
+    go(s)
+    s[[1]]
+  }
+  t0 <- good()
+  expect_length(t0, 3)
+  expect_identical(t0[[2]][1:3], c("aa", "bb", "cc"))
+  expect_identical(t0[[3]], 3)
+  bad <- function(i, value) {
+    x <- good()
+    x[[i]] <- value
+    list(x)
+  }
+  msg <- "invalid text table"
+  expect_error(go(list(1:3)), msg)
+  expect_error(go(list(FALSE)), msg)
+  expect_error(go(list(t0[1:2])), msg)
+  expect_error(go(bad(1, raw(100))), msg)                 # not a power of 2
+  expect_error(go(bad(1, raw(0))), msg)
+  expect_error(go(bad(1, integer(4096))), msg)
+  expect_error(go(bad(2, character(3))), msg)
+  expect_error(go(bad(2, 1:256)), msg)
+  for (v in list(-1, 0.5, 257, NA_real_, NaN, Inf, 3L, c(1, 2)))
+    expect_error(go(bad(3, v)), msg)
+  expect_error(go(bad(3, 0)), msg)                        # codes above the count
+  expect_error(go(bad(1, rep(as.raw(1), 4096))), msg)     # no empty slot
+  expect_error(go(list()), "one element per variable")
+  expect_error(go(NULL), "one element per variable")
+  # codes that point outside the strings
+  text <- function(code, s = c("a", "b"), j = 1L, out = list(code))
+    .Call(cdcanthro:::C_sas7bdat_text, out, j, s)
+  out <- list(c(2L, 1L, 2L))
+  text(out = out)
+  expect_identical(out[[1]], c("b", "a", "b"))
+  for (z in list(0L, 3L, -1L, NA_integer_, .Machine$integer.max))
+    expect_error(text(c(1L, z)), "out of range")
+  expect_error(text(c(1L, 2L), character(0)), "out of range")
+  for (j in list(0L, 2L, NA_integer_)) expect_error(text(1L, j = j), "invalid text")
+  expect_error(text(c(1, 2)), "invalid text")
+  expect_error(text(1L, s = 1:2), "invalid text")
+  expect_error(text(1L, out = 1L), "invalid text")
+})
+
+test_that("files with repeated and unique IDs are read correctly", {
+  skip_if_not_installed("haven")
+  set.seed(3)
+  n <- 40000
+  d <- data.frame(
+    visit  = sprintf("Clinic-%05d-\u00e9", sample(5000, n, TRUE)),
+    sorted = sprintf("Clinic-%05d", sort(sample(5000, n, TRUE))),
+    unique = sprintf("Child-%06d-\u00fc", sample(n)),
+    few    = sample(c("", "x", "y"), n, TRUE),
+    num    = as.numeric(seq_len(n)))
+  attr(d$visit, "label") <- "ID"
+  f <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(f))
+  suppressWarnings(haven::write_sas(d, f))
+  for (b in c(0.2, 64)) for (th in c(1, 4)) for (mx in c(0, 10, 10000)) {
+    x <- fread_sas(f, batch_mb = b, nthreads = th, factor_levels = mx)
+    for (k in names(d))
+      expect_identical(if (is.numeric(d[[k]])) as.vector(x[[k]]) else as.character(x[[k]]),
+                       as.vector(d[[k]]))
+    expect_identical(attr(x$visit, "label"), "ID")
+    expect_identical(unique(Encoding(x$unique)), "UTF-8")
+  }
+  x <- fread_sas(f, n_max = 25001, cols = c("unique", "visit"), factor_levels = 0)
+  expect_identical(as.vector(x$unique), d$unique[1:25001])
+  expect_identical(as.vector(x$visit), as.vector(d$visit)[1:25001])
 })
