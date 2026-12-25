@@ -58,6 +58,11 @@ Development version from GitHub:
 # install.packages("remotes")
 remotes::install_github("CDC-DNPAO/cdcanthro")
 ```
+
+The vignette is not installed this way; to include it, add
+`build_vignettes = TRUE, dependencies = TRUE` to `install_github()` (this also
+requires pandoc, which comes with RStudio).
+
 Multi-threading works without any setup on Windows and Linux, and on macOS with
 R 4.3 or later and packages from CRAN; see [Multi-threading](#multi-threading)
 for details.

@@ -10,10 +10,6 @@
   This builds the package from source, so it needs a C++ compiler: Rtools on
   Windows, or Apple's command-line tools (xcode-select --install) on macOS. To
   return to the released version, use install.packages("cdcanthro").
-
-  The vignette is not installed this way; to include it, add
-  build_vignettes = TRUE, dependencies = TRUE to install_github() (this also
-  requires pandoc, which comes with RStudio).
 * New fread_sas() ("fast read SAS") reads SAS data files (.sas7bdat) into a
   data.table, decoding whole pages of rows at once in compiled C++. The file
   is read and numeric variables are decoded by several threads (nthreads,
