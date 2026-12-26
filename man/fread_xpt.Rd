@@ -112,6 +112,21 @@ Speed: for 2 million rows, haven 2.6.0 took 4.3 s for 9 numeric variables and
 one thread and \code{factor_levels = 0}, on a 2-core Linux machine. Most NHANES
 files have about 10,000 rows, and are read in a fraction of a second by either
 function.
+
+Large files: \code{fread_xpt} can also read the much larger files of the NHANES
+physical activity monitor. The one for 2005-2006, \code{PAXRAW_D.zip}, has
+74,874,095 rows and 9 variables, and is 449 MB zipped and about 3.7 GB unzipped.
+It can be read without unzipping it first (see the examples); this took 8.5 s on an
+M6 Mac mini, using 10 threads. Whether or not the file is unzipped first, the
+result takes up 5.4 GB of memory, and up to about 1.5 times that is needed while it
+is read.
+
+Limited memory: if a large file needs more memory than your computer has, try
+reading only the variables you need, with \code{cols}, and increasing
+\code{factor_levels} to, for example, 100. A numeric variable takes 8 bytes per
+row; a character variable also takes 8, plus the space for its distinct values,
+but only 4 if it is read as a factor. See the Details of \code{\link{fread_sas}}
+for some cautions about factors.
 }
 \value{
 A \code{data.table} with one column per variable: \code{double} for numeric
@@ -167,6 +182,14 @@ d <- fread_xpt("filexpt.zip")
 # A zip file that holds demo.xpt and bmx.xpt
 bmx <- fread_xpt("nhanes.zip", member = "bmx")
 l <- fread_xpt("nhanes.zip", member = "all")     # a list: l$demo and l$bmx
+
+# 75 million rows: the NHANES 2005-2006 physical activity monitor (449 MB)
+options(timeout = 3600)       # the default, 60 seconds, is too short for this
+download.file(paste0("https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2005/",
+                     "DataFiles/PAXRAW_D.zip"), "PAXRAW_D.zip", mode = "wb")
+pax <- fread_xpt("PAXRAW_D.zip")
+# Or only some of the variables, which needs less memory
+pax <- fread_xpt("PAXRAW_D.zip", cols = c("SEQN", "PAXDAY", "PAXHOUR", "PAXINTEN"))
 }
 }
 \keyword{IO}

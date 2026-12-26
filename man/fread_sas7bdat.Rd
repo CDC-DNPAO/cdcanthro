@@ -180,6 +180,14 @@ value is the level \code{""}, not \code{NA}. Some cautions:
   values. Use \code{as.numeric(as.character(x))}.
 }
 
+Limited memory: if a large file needs more memory than your computer has, try
+reading only the variables you need, with \code{cols}, and increasing
+\code{factor_levels} to, for example, 100. A numeric variable takes 8 bytes per
+row; a character variable also takes 8, plus the space for its distinct values,
+but only 4 if it is read as a factor. For example,
+\code{fread_sas(f, cols = c("id", "sex", "wt"), factor_levels = 100)}. The
+cautions about factors above apply.
+
 Repeated text: for character variables that are not factors, each distinct value
 is made into an R string only once, so variables with values that repeat, such
 as a child's ID in a file with several visits per child, are read faster.

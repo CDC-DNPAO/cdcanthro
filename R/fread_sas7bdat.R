@@ -118,7 +118,9 @@ sb_result <- function(res, v, sel, dates, labels) {
     } else if (dates && is.numeric(x)) {
       x <- sb_as_date(x, v$format[j])
     }
-    if (labels && nzchar(v$label[j])) attr(x, "label") <- v$label[j]
+    # setattr(), as attr<- would copy the column. This is safe: the column was made
+    # by this read, and nothing else refers to it.
+    if (labels && nzchar(v$label[j])) setattr(x, "label", v$label[j])
     res[[k]] <- x
   }
   names(res) <- sb_r_names(v$name[sel])
