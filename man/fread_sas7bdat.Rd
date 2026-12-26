@@ -16,7 +16,10 @@ package (see Speed, below). Reading only the variables that are needed
 (\code{cols}) is faster still.
 
 \code{sas_vars} lists the variables in a file (name, type, width,
-format and label) without reading any data.
+format and label) without reading any data. It also accepts SAS transport files
+(\code{.xpt}), which are read with \code{\link{fread_xpt}}; most of these do
+not state their number of rows, so \code{sas_vars} looks through the whole file to
+count them.
 }
 \usage{
 fread_sas(file, cols = NULL, n_max = Inf, dates = TRUE,
@@ -24,10 +27,11 @@ fread_sas(file, cols = NULL, n_max = Inf, dates = TRUE,
           nthreads = data.table::getDTthreads(),
           factor_levels = 10)
 
-sas_vars(file)
+sas_vars(file, member = NULL, trailing = TRUE)
 }
 \arguments{
-  \item{file}{Path to a \code{.sas7bdat} file.}
+  \item{file}{Path to a \code{.sas7bdat} file (for \code{sas_vars}, also a
+    \code{.xpt} file, or a \code{.zip} file that holds one or more).}
   \item{cols}{Character vector of the variables to read, in the order wanted
     in the result. \code{NULL} (the default) reads all variables. Names must
     match exactly, including case. A variable whose name is changed in R (see
@@ -60,6 +64,11 @@ sas_vars(file)
     at most 10,000) or fewer distinct values are returned as factors,
     and those with more as character. Use 0 to return all character
     variables as character. See Factors, in Details.}
+  \item{member}{Only for a \code{.zip} file that holds more than one
+    \code{.xpt} file: the name of one of these, or \code{"all"} for a named list
+    with the variables of each (see \code{\link{fread_xpt}}).}
+  \item{trailing}{If \code{TRUE}, blanks at the end of the file name do not matter
+    (see \code{\link{fread_xpt}}).}
 }
 \details{
 SAS does not publish the sas7bdat format. The parser is written in R and C++ and
@@ -247,6 +256,7 @@ with LLVM's OpenMP checker (Archer), with no crash and no error detected in
 cdcanthro's code.
 }
 \seealso{
+\code{\link{fread_xpt}} for SAS transport files (\code{.xpt}), and
 \code{\link[haven]{read_sas}} in the haven package, which also reads
 format catalogs and the files that \code{fread_sas} passes to it.
 }

@@ -36,8 +36,9 @@ data.table using compiled C++. The function can also use OpenMP multi-threading 
 numeric variables and SAS character variables are converted to factors with the
 factor_levels argument. Character variables with values that repeat, such as IDs, are also read quickly. 
 `fread_sas()` is about 10 times faster than `haven::read_sas()` for numeric data.
+`fread_xpt()` does the same for SAS transport files (.xpt), such as NHANES data files, and can read a zipped file (.zip) directly.
 
-Use of AI. Parts of cdcanthro, including all the code for `fread_sas()`, 
+Use of AI. Parts of cdcanthro, including all the code for `fread_sas()` and `fread_xpt()`, 
 were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman 
 reviewed the changes and is responsible for the package. Results are tested 
 against the CDC SAS program, the WHO anthro package and haven; `fread_sas` was 
@@ -192,7 +193,7 @@ citation("cdcanthro")
 
 `cdc_z()` and `who_z()` compute z-scores, and `cdc_z()` also computes
 percentiles, with compiled routines that run in parallel with OpenMP.
-`fread_sas()` uses several threads to read the file and to decode numeric
+`fread_sas()` and `fread_xpt()` use several threads to read the file and to decode numeric
 variables and factors. Results are identical for any number of threads; only
 speed differs. For `cdc_z()` with a 27-million-row dataset on an M6 Mac mini,
 multi-threading saves about 0.5 seconds.

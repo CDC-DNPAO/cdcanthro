@@ -1,7 +1,7 @@
 # SAS test files for fread_sas()
 
 These files were made by SAS and are used to test `fread_sas()`
-(tests/testthat/test-read_sas7bdat.R). They come from the test suite of the
+(tests/testthat/test-fread_sas7bdat.R). They come from the test suite of the
 pandas Python library, https://github.com/pandas-dev/pandas, directory
 `pandas/tests/io/sas/data` (commit d95fd92f, December 2026), and are
 redistributed under pandas' BSD 3-Clause License, reproduced below.

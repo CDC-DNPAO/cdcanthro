@@ -31,9 +31,10 @@ Description: Calculation of sex- and age-standardized growth metrics using
     reduces the WHO vs CDC differences among 2- to 5-year-olds by taking a weighted
     average of the two z-scores as described in Daymont et al. (2025) 
     <doi:10.1542/peds.2025-070697>. The fread_sas() function ("fast read
-    'SAS'") reads 'SAS' data files (.sas7bdat) quickly, in compiled code.
+    'SAS'") reads 'SAS' data files (.sas7bdat) quickly, in compiled code, and
+    fread_xpt() reads 'SAS' transport files (.xpt).
 License: GPL-3
-Copyright: See file inst/COPYRIGHTS (fread_sas()).
+Copyright: See file inst/COPYRIGHTS (fread_sas() and fread_xpt()).
 URL: https://github.com/CDC-DNPAO/cdcanthro
 BugReports: https://github.com/CDC-DNPAO/cdcanthro/issues
 Language: en-US

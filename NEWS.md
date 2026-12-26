@@ -36,6 +36,18 @@
   taken from the file is checked before use, so a damaged file gives an error,
   not a crash. New sas_vars() lists a file's variables without reading the
   data. haven is a new suggested package.
+* New fread_xpt() reads SAS transport files (.xpt), the format of NHANES data,
+  into a data.table. It is modeled on fread_sas() and uses the same compiled
+  decoder, so dates, labels, factors and variable names are treated in the same
+  way. On a 2-million-row file with 9 numeric variables it is about 12 times
+  faster than haven::read_xpt() with one thread. Version 5 and version 8 files
+  are supported; PROC CPORT files are not. The file can also be a .zip file; if
+  this holds several .xpt files, the member argument chooses one, or
+  member = "all" reads them into a named list. The checksum in the zip file is
+  verified, which R's unzip() does not do. Files whose name ends in a blank, as
+  in CDC's BRFSS data ("LLCP2025.XPT "), are found without it, unless
+  trailing = FALSE. sas_vars() also lists the
+  variables of these files.
 * cdc_z() now includes a child aged 730 days (2.0 years). With age in months
   = days / 30.4375, this child is 23.98 months old, just under the 24-month
   lower limit of the CDC charts, and previously got NA. The age is used as

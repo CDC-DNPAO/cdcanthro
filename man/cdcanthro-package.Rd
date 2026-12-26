@@ -20,8 +20,8 @@ Calculation of sex- and age-standardized growth metrics using
     weighing 9.9 kg would be at the WHO 11th percentile the day before her second birthday 
     and at the CDC 2nd percentile the following day.
 
-    The package also includes fread_sas(), a fast reader for SAS data files (.sas7bdat), and
-    sas_vars(), which lists the variables in a SAS file without reading the data.
+    The package also includes fread_sas(), a fast reader for SAS data files (.sas7bdat),
+    fread_xpt(), for SAS transport files (.xpt), and sas_vars(), which lists the variables in a SAS file without reading the data.
     }
 \author{
 David S Freedman
@@ -36,5 +36,5 @@ Other contributors:
 }
 \seealso{
 \code{\link{cdc_z}}, \code{\link{who_z}}, \code{\link{gradual_z}},
-\code{\link{fread_sas}} and \code{\link{sas_vars}}
+\code{\link{fread_sas}}, \code{\link{fread_xpt}} and \code{\link{sas_vars}}
 }

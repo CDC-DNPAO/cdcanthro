@@ -102,7 +102,13 @@ fread_sas <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
     stop("corrupt file: found ", r$n, " rows but the header says ", N,
          call. = FALSE)
 
-  res <- r$cols
+  sb_result(r$cols, v, sel, dates, labels)
+}
+
+# The data.table returned by fread_sas() and fread_xpt(): decoded vectors `res`
+# get their dates, labels and names. (v: the variables in the file; sel: the
+# rows of v that were read.)
+sb_result <- function(res, v, sel, dates, labels) {
   for (k in seq_along(sel)) {
     j <- sel[k]
     x <- res[[k]]
@@ -120,8 +126,12 @@ fread_sas <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
   res
 }
 
-sas_vars <- function(file) {
+sas_vars <- function(file, member = NULL, trailing = TRUE) {
+  file <- xpt_find(file, trailing)
   sb_check_args(file)
+  xpt_check_member(file, member)
+  if (xpt_is(file)) return(xpt_vars(file))      # a transport file (.xpt)
+  if (xpt_is_zip(file)) return(xpt_zip(file, member, trailing, xpt_vars))
   m <- sb_meta(file)
   v <- m$vars[, c("name", "type", "width", "format", "label")]
   attr(v, "rows") <- m$n_live
@@ -207,28 +217,12 @@ sb_check_args <- function(file, cols = NULL, n_max = Inf, dates = TRUE,
 sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
                           factor_levels = 0L) {
   v <- m$vars
-  out <- lapply(sel, function(j)
-    if (v$type[j] == "double") numeric(N)
-    else if (N > 0) integer(N) else character(N))   # text is read as codes
-  # Tables of distinct values, filled in place by the C++ code (see
-  # "Factors" in src/sas7bdat.cpp). A file cannot have more values than rows.
-  factor_levels <- as.integer(min(factor_levels, N))
-  lev <- lapply(sel, function(j) if (v$type[j] != "double" && factor_levels > 0L)
-    raw(as.numeric(factor_levels) * v$width[j]))
-  nlev <- integer(length(sel))
-  # Distinct values of the other character variables, so that a value that
-  # repeats (an ID on many rows) is made into an R string only once; also
-  # filled in place (see "Repeated text" in src/sas7bdat.cpp).
-  seen_text <- vector("list", length(sel))
+  b <- sb_buffers(v, sel, N, factor_levels)
+  out <- b$out; lev <- b$lev; nlev <- b$nlev; seen_text <- b$seen_text
+  factor_levels <- b$factor_levels
   if (N == 0) return(list(cols = out, n = 0))
-  use_c <- .Platform$OS.type != "windows" &&
-    !isTRUE(getOption("cdcanthro.sas_readbin"))
-  if (use_c) {
-    path <- normalizePath(file, mustWork = TRUE)
-  } else {
-    con <- file(file, "rb")
-    on.exit(close(con))
-  }
+  rd <- sb_reader(file)
+  on.exit(rd$close())
   filled <- 0
   seen <- 0        # rows passed so far, deleted ones included (for mix pages)
   p <- 0
@@ -247,15 +241,7 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
   while (p < m$page_count && (filled < N || (comp && check_all))) {
     np <- min(pages_per_batch, m$page_count - p)
     at <- m$hdr_len + p * m$page_size
-    if (use_c) {
-      P <- .Call(C_sas7bdat_pread, path, as.double(at),
-                 as.double(np * m$page_size), nthreads)
-    } else {
-      seek(con, at)
-      P <- readBin(con, "raw", np * m$page_size)
-      if (length(P) < np * m$page_size)
-        sb_corrupt("it ends in the middle of a page")
-    }
+    P <- rd$read(at, np * m$page_size, nthreads)
     r <- if (comp)
       sb_batch_compressed(P, m, sel, N - filled, out, filled, nthreads, lev,
                           nlev, factor_levels, started, rows_per_vpage,
@@ -278,18 +264,80 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
       " rows were found but the header says ",
       format(m$n_rows, big.mark = ","))))
   if (filled < N) return(list(cols = out, n = filled))   # an error, later
-  utf8 <- function(s) {
-    i <- which(Encoding(s) == "bytes")
-    if (length(i)) s[i] <- iconv(s[i], m$encoding, "UTF-8", sub = "?")
-    s
+  list(cols = sb_finish(out, v, sel, factor_levels, lev, nlev, seen_text,
+                        m$encoding, nthreads), n = filled)
+}
+
+# What sb_read_pages() and xpt_read() need for N rows of the variables `sel`,
+# all filled in place by C_sas7bdat_decode() in src/sas7bdat.cpp:
+#   out         the vectors to return (text is read as codes)
+#   lev, nlev   tables of the distinct values of factors (see "Factors" there)
+#   seen_text   distinct values of the other character variables, so that a
+#               value that repeats (an ID on many rows) is made into an R
+#               string only once (see "Repeated text" there)
+# A file cannot have more values than rows, hence the new factor_levels.
+sb_buffers <- function(v, sel, N, factor_levels) {
+  factor_levels <- as.integer(min(factor_levels, N))
+  list(out = lapply(sel, function(j)
+         if (v$type[j] == "double") numeric(N)
+         else if (N > 0) integer(N) else character(N)),
+       lev = lapply(sel, function(j) if (v$type[j] != "double" && factor_levels > 0L)
+         raw(as.numeric(factor_levels) * v$width[j])),
+       nlev = integer(length(sel)),
+       seen_text = vector("list", length(sel)),
+       factor_levels = factor_levels)
+}
+
+# Open a file for reading blocks of bytes: read(at, n) returns the n bytes
+# from 0-based position `at`. In C (several threads, pread()) except on
+# Windows, or when the option cdcanthro.sas_readbin is TRUE, where R's
+# readBin() is used. Call close() when done.
+sb_reader <- function(file) {
+  if (.Platform$OS.type != "windows" && !isTRUE(getOption("cdcanthro.sas_readbin"))) {
+    path <- normalizePath(file, mustWork = TRUE)
+    return(list(
+      read = function(at, n, nthreads = 1L)
+        .Call(C_sas7bdat_pread, path, as.double(at), as.double(n), nthreads),
+      close = function() NULL))
   }
+  con <- file(file, "rb")
+  list(
+    read = function(at, n, nthreads = 1L) {
+      seek(con, at)
+      b <- readBin(con, "raw", n)
+      if (length(b) < n) sb_corrupt("it ends in the middle of a page")
+      b
+    },
+    close = function() close(con))
+}
+
+# Strings marked "bytes" (not ASCII), from the file's encoding to UTF-8.
+# Transport files do not name their encoding ("unknown"): text that is valid
+# UTF-8 is taken to be that, and the rest Windows-1252, SAS's usual one.
+sb_utf8 <- function(s, encoding) {
+  i <- which(Encoding(s) == "bytes")
+  if (encoding == "unknown" && length(i)) {
+    ok <- validUTF8(`Encoding<-`(s[i], "UTF-8"))
+    x <- s[i[ok]]
+    Encoding(x) <- "UTF-8"
+    s[i[ok]] <- x
+    i <- i[!ok]
+    encoding <- "WINDOWS-1252"
+  }
+  if (length(i)) s[i] <- iconv(s[i], encoding, "UTF-8", sub = "?")
+  s
+}
+
+# After the last batch: turn codes into strings, and make factors.
+sb_finish <- function(out, v, sel, factor_levels, lev, nlev, seen_text, encoding,
+                      nthreads) {
   # Text: codes become strings, here in the same list `out`. A variable with
   # mostly different values is a character vector already.
   text <- v$type[sel] != "double" & (factor_levels == 0L | nlev < 0L)
   for (k in which(text)) {
     if (is.integer(out[[k]])) {
       s <- seen_text[[k]]                   # list(slots, strings, count)
-      .Call(C_sas7bdat_text, out, k, utf8(s[[2L]][seq_len(s[[3L]])]))
+      .Call(C_sas7bdat_text, out, k, sb_utf8(s[[2L]][seq_len(s[[3L]])], encoding))
       seen_text[k] <- list(NULL)
     }
   }
@@ -297,8 +345,8 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
     # Factors: make the levels, then renumber.
     maps <- levs <- vector("list", length(sel))
     for (k in which(vapply(out, is.integer, NA))) {
-      s <- utf8(.Call(C_sas7bdat_levels, lev[[k]], nlev[k],
-                      as.integer(v$width[sel[k]])))
+      s <- sb_utf8(.Call(C_sas7bdat_levels, lev[[k]], nlev[k],
+                         as.integer(v$width[sel[k]])), encoding)
       levs[[k]] <- sort(unique(s), method = "radix")
       maps[[k]] <- match(s, levs[[k]])
     }
@@ -310,8 +358,8 @@ sb_read_pages <- function(file, m, sel, N, pages_per_batch, nthreads,
   }
   # Text made row by row, not yet converted (the rest is ASCII or UTF-8)
   for (k in which(text & vapply(seen_text, is.logical, NA)))
-    out[[k]] <- utf8(out[[k]])
-  list(cols = out, n = filled)
+    out[[k]] <- sb_utf8(out[[k]], encoding)
+  out
 }
 
 # Work out where the rows are on each page of a batch, then decode them in C.
@@ -447,7 +495,9 @@ sb_meta <- function(file) {
   on.exit(close(con))
   h <- readBin(con, "raw", 1024L)
   if (length(h) < 1024L || !identical(h[13:32], sb_magic))
-    stop("'", file, "' is not a SAS data file (sas7bdat)", call. = FALSE)
+    stop("'", file, "' is not a SAS data file (sas7bdat)",
+         if (identical(h[seq_len(min(20L, length(h)))], xpt_magic))
+           "; use fread_xpt()", call. = FALSE)
   u64 <- h[33] == as.raw(0x33)
   a1 <- if (h[36] == as.raw(0x33)) 4 else 0
   if (!h[38] %in% as.raw(c(0, 1))) sb_corrupt("unknown byte order")
@@ -730,7 +780,8 @@ sb_int <- function(b, o, size, e) {
 sb_text <- function(b, enc) {
   if (!length(b)) return("")
   b[b == as.raw(0L)] <- as.raw(32L)
-  x <- sub(" +$", "", rawToChar(b))
+  # (as bytes: text that is not UTF-8 would be an error in a UTF-8 session)
+  x <- sub(" +$", "", rawToChar(b), useBytes = TRUE)
   if (any(b > as.raw(127L))) x <- iconv(x, enc, "UTF-8", sub = "?")
   if (is.na(x)) "" else x
 }

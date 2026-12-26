@@ -16,6 +16,8 @@ extern SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
                               SEXP nthreads, SEXP lev, SEXP nlev, SEXP fmax,
                               SEXP seen);
 extern SEXP C_sas7bdat_text(SEXP out, SEXP j, SEXP strings);
+extern SEXP C_xpt_member(SEXP block, SEXP first, SEXP limit);
+extern SEXP C_xpt_crc32(SEXP block, SEXP crc);
 extern SEXP C_sas7bdat_levels(SEXP lev, SEXP n, SEXP w);
 extern SEXP C_sas7bdat_recode(SEXP cols, SEXP maps, SEXP nthreads);
 extern SEXP C_sas7bdat_pread(SEXP path, SEXP offset, SEXP nbytes,
@@ -31,6 +33,8 @@ static const R_CallMethodDef CallEntries[] = {
   {"C_mod_z",      (DL_FUNC) &C_mod_z,      6},
   {"C_sas7bdat_decode", (DL_FUNC) &C_sas7bdat_decode, 19},
   {"C_sas7bdat_text", (DL_FUNC) &C_sas7bdat_text, 3},
+  {"C_xpt_member", (DL_FUNC) &C_xpt_member, 3},
+  {"C_xpt_crc32", (DL_FUNC) &C_xpt_crc32, 2},
   {"C_sas7bdat_levels", (DL_FUNC) &C_sas7bdat_levels, 3},
   {"C_sas7bdat_recode", (DL_FUNC) &C_sas7bdat_recode, 3},
   {"C_sas7bdat_pread",  (DL_FUNC) &C_sas7bdat_pread,   4},

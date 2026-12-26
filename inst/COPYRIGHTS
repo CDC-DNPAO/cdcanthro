@@ -1,7 +1,11 @@
-fread_sas() and sas_vars() (R/read_sas7bdat.R and src/sas7bdat.cpp) were
+fread_sas() and sas_vars() (R/fread_sas7bdat.R and src/sas7bdat.cpp) were
 written for cdcanthro. SAS does not publish the sas7bdat format, and these
 functions were written using the following open-source readers as guides;
 some of their tables and rules follow those readers closely.
+
+fread_xpt() (R/fread_xpt.R and src/xpt.cpp) was also written for cdcanthro,
+from SAS's published description of the transport format. ReadStat was used
+as a guide to details of version 8 files and to the conversion of IBM numbers.
 
 * ReadStat, by Evan Miller and contributors, https://github.com/WizardMac/ReadStat
   (MIT License, below): the file layout, including deleted-row bitmaps and
@@ -13,8 +17,8 @@ some of their tables and rules follow those readers closely.
 
 * pandas, https://github.com/pandas-dev/pandas (BSD 3-Clause License): the
   file layout and the rules for decompressing rows. The SAS test files in
-  tests/testthat/fixtures/sas7bdat come from pandas; their license is in the
-  README there.
+  tests/testthat/fixtures/sas7bdat and tests/testthat/fixtures/xpt come from
+  pandas; their license is in the README in fixtures/sas7bdat.
 
 * Parso, by EPAM Systems, https://github.com/epam/parso (Apache License 2.0):
   consulted for the rules for decompressing rows.

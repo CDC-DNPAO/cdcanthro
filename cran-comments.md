@@ -12,10 +12,12 @@ This is an update from 0.7.0 to 0.8.0.
   Parso; their notices are in inst/COPYRIGHTS, referenced by a new Copyright
   field in DESCRIPTION. The test files in tests/testthat/fixtures/sas7bdat
   come from pandas (BSD 3-Clause License; see the README in that folder).
+* New fread_xpt() reads SAS transport files (.xpt) with the same compiled
+  decoder.
 * The compiled code for reading SAS files was also run on Linux on randomly
-  damaged files, half of them compressed: 12,000 under AddressSanitizer and
-  UndefinedBehaviorSanitizer, and 600 under ThreadSanitizer. No errors were
-  detected.
+  damaged files: 12,000 SAS data files (half of them compressed) and 12,000
+  transport files under AddressSanitizer and UndefinedBehaviorSanitizer, and 600
+  and 300 under ThreadSanitizer. No errors were detected.
 * cdc_z() now includes a child aged 730 days (2.0 years). With age in months
   = days / 30.4375, this child is 23.98 months old, just under the 24-month
   lower limit of the CDC charts, and previously got NA.

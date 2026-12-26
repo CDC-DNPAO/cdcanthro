@@ -1,5 +1,6 @@
-// Compiled code for fread_sas() (R/read_sas7bdat.R): reading pages of a
-// SAS7BDAT file, and decoding the rows on them.
+// Compiled code for fread_sas() (R/fread_sas7bdat.R): reading pages of a
+// SAS7BDAT file, and decoding the rows on them. fread_xpt() (R/fread_xpt.R)
+// uses the same routines for the rows of a SAS transport file.
 //
 // R reads the file header and the variable metadata, and works out for each
 // page that holds rows where its rows start and how many there are. These
@@ -21,7 +22,7 @@
 //
 // ---- C_sas7bdat_decode ------------------------------------------------------
 //
-// Arguments (types are checked; R/read_sas7bdat.R coerces them):
+// Arguments (types are checked; R/fread_sas7bdat.R coerces them):
 //   pages       raw: a batch of whole pages, back to back
 //   page_size   double: bytes per page
 //   page_idx    integer: 0-based index (within `pages`) of each page with rows
@@ -32,7 +33,8 @@
 //   col_offset  integer: byte offset of each variable within a row
 //   col_width   integer: bytes per value (numeric: 1 to 8)
 //   col_numeric logical: TRUE for numeric, FALSE for character variables
-//   big_endian  logical: byte order of the file
+//   big_endian  how numbers are stored: IEEE, FALSE for little-endian and
+//               TRUE for big-endian, or 2L for IBM numbers (transport files)
 //   max_rows    double: stop after this many rows (Inf for all)
 //   out         list, one vector per variable, made by R for the whole
 //               result; rows are written into it. Double for a numeric
@@ -61,7 +63,8 @@
 // bytes are assembled into a 64-bit integer, most significant first, and
 // shifted back into place, so the result does not depend on the byte order
 // of the machine. Every NaN (SAS's missing values, including .A to .Z) is
-// returned as NA.
+// returned as NA. Transport files hold IBM mainframe numbers instead: see
+// ibm_number().
 //
 // Text: trailing blanks and NUL bytes are removed and any other NUL byte
 // becomes a blank (an R string cannot hold NUL). Strings that are pure ASCII
@@ -143,6 +146,45 @@ static inline double sas_number(const unsigned char *b, int w, bool big) {
   double d;
   std::memcpy(&d, &u, sizeof d);
   return ISNAN(d) ? NA_REAL : d;
+}
+
+// An IBM hexadecimal floating point number of width w (1 to 8) at b, the low-
+// order bytes having been dropped if w < 8. Bit 63 is the sign, the next 7
+// bits the exponent e, and the last 56 the fraction m:
+//   value = m / 2^56 * 16^(e - 64).
+// The fraction has up to 56 bits and a double holds 53, so up to 3 low-order
+// bits are dropped, as in the conversion program SAS publishes with the
+// format (and in haven). Also as there: a zero fraction with a first byte
+// that is not zero is a missing value (".", "_", "A" to "Z"), and all bits
+// set (but for the sign) is infinity. Every other value is far inside the
+// range of a double (5e-79 to 7e75), so scaling is exact.
+static inline double ibm_number(const unsigned char *b, int w) {
+  uint64_t u = 0;
+  if (w == 8) {                    // (compilers make this one instruction)
+    u = (uint64_t) b[0] << 56 | (uint64_t) b[1] << 48 | (uint64_t) b[2] << 40 |
+        (uint64_t) b[3] << 32 | (uint64_t) b[4] << 24 | (uint64_t) b[5] << 16 |
+        (uint64_t) b[6] << 8 | (uint64_t) b[7];
+  } else {
+    for (int t = 0; t < w; t++) u = (u << 8) | b[t];
+    u <<= 8 * (8 - w);
+  }
+  uint64_t m = u & 0x00FFFFFFFFFFFFFFULL;
+  if (m == 0) return u == 0 ? 0.0 : NA_REAL;
+  const bool neg = (u >> 63) != 0;
+  if ((u & 0x7FFFFFFFFFFFFFFFULL) == 0x7FFFFFFFFFFFFFFFULL)
+    return neg ? R_NegInf : R_PosInf;
+  // Keep the first 53 bits. The bits of m above the 53rd (x) say how many are
+  // too many: 1xx -> 111, 01x -> 011, 001 -> 001 marks the low bits to drop.
+  uint64_t x = m >> 53;
+  x |= x >> 1;
+  x |= x >> 2;
+  m &= ~x;
+  // 2^(4 * (e - 64) - 56), made from its bits
+  const uint64_t p = (uint64_t) (1023 + 4 * ((int) ((u >> 56) & 0x7F) - 64) - 56) << 52;
+  double scale;
+  std::memcpy(&scale, &p, sizeof scale);
+  const double d = (double) (int64_t) m * scale;
+  return neg ? -d : d;
 }
 
 static bool host_little_endian(void) {
@@ -486,10 +528,12 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
   check_int(col_width, ncol, "col_width");
   if (TYPEOF(col_numeric) != LGLSXP || XLENGTH(col_numeric) != ncol)
     Rf_error("internal error: 'col_numeric' must be logical, one per variable");
-  if (TYPEOF(big_endian) != LGLSXP || XLENGTH(big_endian) != 1 ||
-      LOGICAL(big_endian)[0] == NA_LOGICAL)
-    Rf_error("internal error: 'big_endian' must be TRUE or FALSE");
-  const bool big = LOGICAL(big_endian)[0];
+  const bool ibm = TYPEOF(big_endian) == INTSXP && XLENGTH(big_endian) == 1 &&
+    INTEGER(big_endian)[0] == 2;
+  if (!ibm && (TYPEOF(big_endian) != LGLSXP || XLENGTH(big_endian) != 1 ||
+               LOGICAL(big_endian)[0] == NA_LOGICAL))
+    Rf_error("internal error: 'big_endian' must be TRUE or FALSE, or 2L (IBM)");
+  const bool big = ibm || LOGICAL(big_endian)[0];
 
   const int *pidx = INTEGER(page_idx), *pst = INTEGER(row_start),
             *pcnt = INTEGER(row_count), *coff = INTEGER(col_offset),
@@ -516,12 +560,13 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
     if (pidx[p] == NA_INTEGER || pst[p] == NA_INTEGER || pcnt[p] == NA_INTEGER ||
         pidx[p] < 0 || pst[p] < 0 || pcnt[p] < 0)
       Rf_error("corrupt file: invalid page layout");
-    if (((int64_t) pidx[p] + 1) * ps > nbytes)
-      Rf_error("internal error: page %d is not in this batch", pidx[p]);
     if ((int64_t) pst[p] + (int64_t) pcnt[p] * rl > ps)
       Rf_error("corrupt file: %d rows of %lld bytes from byte %d do not fit "
                "in a page of %lld bytes", pcnt[p], (long long) rl, pst[p],
                (long long) ps);
+    // (the last page may be cut short after its rows, as in fread_xpt())
+    if ((int64_t) pidx[p] * ps + pst[p] + (int64_t) pcnt[p] * rl > nbytes)
+      Rf_error("internal error: page %d is not in this batch", pidx[p]);
     total += pcnt[p];
   }
 
@@ -616,7 +661,7 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
   // freed by R, also when an error jumps out of this function.
   char *buf = (char *) R_alloc((size_t) max_chr + 1, 1);
 
-  const bool native = big != host_little_endian();  // file order == machine
+  const bool native = !ibm && big != host_little_endian();  // as on this machine
   const unsigned char *base = RAW(pages);
 
   // ---- numeric variables: pages in parallel ------------------------------
@@ -638,6 +683,8 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
           if (cwid[j] == 8 && native) {
             std::memcpy(&d, b, 8);
             if (ISNAN(d)) d = NA_REAL;
+          } else if (ibm) {
+            d = ibm_number(b, cwid[j]);
           } else {
             d = sas_number(b, cwid[j], big);
           }
@@ -747,7 +794,7 @@ extern "C" SEXP C_sas7bdat_decode(SEXP pages, SEXP page_size, SEXP page_idx,
 // No R API calls inside the parallel loop; errors are recorded there and
 // reported after it. Each pread() asks for at most 1 GB, because macOS
 // refuses single reads of 2 GB or more. Not compiled on Windows, which has
-// no pread(); there R/read_sas7bdat.R reads with readBin().
+// no pread(); there R/fread_sas7bdat.R reads with readBin().
 
 extern "C" SEXP C_sas7bdat_pread(SEXP path, SEXP offset, SEXP nbytes,
                                  SEXP nthreads) {
@@ -1018,7 +1065,7 @@ static bool known_sig32(uint32_t s) {
 
 // Is the subheader at b (len bytes) metadata (1), a row (0), or one that the
 // readers would classify differently (-1)? Rule A is the one used by
-// read_sas7bdat.R for metadata (first 4 bytes; on big-endian 64-bit files
+// fread_sas7bdat.R for metadata (first 4 bytes; on big-endian 64-bit files
 // bytes 5 to 8 after FF FF FF FF), as pandas and Parso do; rule B is
 // ReadStat's, which on 64-bit files also looks at the other 4 bytes.
 static int classify_subheader(const unsigned char *b, int64_t len, bool u64,

@@ -477,6 +477,19 @@ test_that("the decoder respects keep, max_rows and out_start", {
   expect_identical(r$out[[1]], c(9, 9, 1, 2, 3, 4))
 })
 
+test_that("labels in the file's encoding are converted to UTF-8", {
+  # The example file, marked as Windows-1252, with an accented letter in a label
+  b <- readBin(example_file(), "raw", 1e6)
+  b[71] <- as.raw(62)
+  at <- grepRaw("Weight (kg)", b, fixed = TRUE)
+  b[at + 1] <- as.raw(0xe9)
+  f <- tempfile(fileext = ".sas7bdat")
+  writeBin(b, f)
+  expect_identical(attr(fread_sas(f)$wt, "label"), "W\u00e9ight (kg)")
+  v <- sas_vars(f)
+  expect_identical(v$label[v$name == "wt"], "W\u00e9ight (kg)")
+})
+
 # ---- 5. random damage ----------------------------------------------------
 
 # Read many copies of real files with random bytes overwritten (1 to 100
