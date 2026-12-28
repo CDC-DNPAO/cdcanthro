@@ -28,7 +28,9 @@ years so the transition is continuous.
 `cdc_z()` reproduces the output of the CDC SAS program, including the
 extended BMI metrics of Wei et al. (2020) and Hales et al. (2022) for
 children with obesity, and is checked against SAS output in the package
-tests. The functions are written with `data.table` so they're fast even
+tests. The one exception is height at a few ages where `L` is close to 0:
+there, `haz` and `hap` can differ slightly from the SAS values (see
+`?cdc_z`). The functions are written with `data.table` so they're fast even
 in very large (eg, 100 M records) datasets. 
 
 Use of AI. Parts of cdcanthro were written with Claude (Opus 5.5), an AI model
@@ -186,7 +188,7 @@ citation("cdcanthro")
 `cdc_z()` and `who_z()` compute z-scores, and `cdc_z()` also computes
 percentiles, with compiled routines that run in parallel with OpenMP.
 Results are identical for any number of threads; only
-speed differs. For `cdc_z()` with a 27-million-row dataset on an M6 Mac mini,
+speed differs. For `cdc_z()` with a 27-million-row dataset on an M5 Pro Mac mini,
 multi-threading saves about 0.5 seconds.
 
 The number of threads follows `data.table::getDTthreads()` and can be changed

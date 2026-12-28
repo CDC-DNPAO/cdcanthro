@@ -26,7 +26,8 @@ cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
   \item{data}{a \code{data.frame}, \code{data.table}, or tibble (\code{tbl_df}) containing the input data.
         The class of the returned object matches the class of \code{data}.}
   \item{age}{Age in months, specified as accurately as possible. \strong{Required.}
-        Rows with ages < 24 or >= 240 months are kept, with \code{NA} for every metric.}
+        Rows with ages < 24 or >= 240 months are kept, with \code{NA} for every metric, except
+        that a child aged 730 days (23.98 months) is included; see Details.}
   \item{wt}{Weight in kg. \emph{Optional.} If omitted, the weight metrics (\code{waz}, \code{wap},
         \code{mod_waz}) are not included in the output.}
   \item{ht}{Height in cm. \emph{Optional.} If omitted, the height metrics (\code{haz}, \code{hap},
@@ -90,9 +91,10 @@ where \code{X} is the child's measurement, \code{L} is the Box-Cox power
 for normality for the child's sex and age, \code{M} is the median, and
 \code{S} is the coefficient of variation. When \eqn{|L| < 10^{-6}} the log form
 \eqn{Z = \log(X / M) / S} is used. (The CDC SAS program uses \eqn{|L| < 0.01};
-for \eqn{10^{-6} \le |L| < 0.01}, which occurs only for height, the two can
-differ by up to about 0.0014 in the height z-score.) Reference data are the
-merged LMS files from the CDC (see \sQuote{See Also}).
+for \eqn{10^{-6} \le |L| < 0.01}, which occurs only for height, the two
+height z-scores can differ slightly. The difference increases with the distance from
+the median: it is at most 0.0021 for z-scores within \eqn{\pm 3} and 0.0058 for
+z-scores within \eqn{\pm 5}.) Reference data are the merged LMS files from the CDC (see \sQuote{See Also}).
 
 For children with obesity (BMI at or above the 95th percentile), BMI percentiles are
 calculated as
@@ -127,15 +129,15 @@ z-scores and percentiles are computed by compiled code that uses OpenMP multithr
 it is available. The number of threads follows \code{data.table::getDTthreads()} and can be
 changed with \code{data.table::setDTthreads()}. OpenMP is typically unavailable with
 Apple's compilers, but a configuration file enables multithreading for most Mac users from the
-binary. With a 27-million-row dataset, multithreading runs about 0.5 seconds faster on an M6 Mac mini. See
+binary. With a 27-million-row dataset, multithreading runs about 0.5 seconds faster on an M5 Pro Mac mini. See
 \url{https://github.com/CDC-DNPAO/cdcanthro#multi-threading}.
 }
 \value{
 A \code{data.table}, \code{data.frame}, or tibble containing the original
 data and various weight, height, and BMI metrics.
 
-If your dataset has ages that are < 24 or >= 240 months, these rows will be present in the output
-dataset.  All calculated metrics will be NA. If this is not what you want, delete these rows before
+If your dataset has ages that are < 24 (more exactly, < 730 days, or 23.98 months) or >= 240 months,
+these rows will be present in the output dataset.  All calculated metrics will be NA. If this is not what you want, delete these rows before
 running \code{cdc_z()}.
 
 Variables in output (only those computable from the supplied measurements are present):
