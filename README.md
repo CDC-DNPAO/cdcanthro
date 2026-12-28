@@ -1,4 +1,4 @@
-# cdcanthro: standardized growth metrics from the CDC and WHO growth charts
+# cdcanthro: standardized growth metrics from the CDC and WHO growth charts <img src="man/figures/logo.png" align="right" height="139" alt="cdcanthro logo" />
 
 <!-- badges: start -->
 [![CRAN status](https://www.r-pkg.org/badges/version/cdcanthro)](https://CRAN.R-project.org/package=cdcanthro)

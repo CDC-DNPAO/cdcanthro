@@ -1,0 +1,366 @@
+<!DOCTYPE html><html><head><title>R: Generate Sex- and Age-Standardized Weight, Height, and BMI...</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.15.3/dist/katex.min.css">
+<script>
+const macros = { "\\R": "\\textsf{R}", "\\mbox": "\\text", "\\code": "\\texttt"};
+function processMathHTML() {
+    var l = document.getElementsByClassName('reqn');
+    for (let e of l) { katex.render(e.textContent, e, { throwOnError: false, macros }); }
+    return;
+}</script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.15.3/dist/katex.min.js"
+    onload="processMathHTML();"></script>
+<link rel="stylesheet" type="text/css" href="R.css">
+</head><body><div class="container"><main>
+
+<table style="width: 100%;"><tr><td>cdc_z</td><td style="text-align: right;">R Documentation</td></tr></table>
+
+<h2>
+Generate Sex- and Age-Standardized Weight, Height, and BMI Metrics From the CDC Growth Charts
+</h2>
+
+<h3>Description</h3>
+
+<p>Generate z-scores, percentiles, and other sex- and age-standardized metrics
+for weight, height, and BMI based on the 2000 CDC growth charts. For children with obesity,
+the extended BMI z-scores and percentiles are calculated. The calculations are restricted
+to children with ages from 24.0 (inclusive) to &lt; 240 months; for younger children, use
+<code>who_z</code>. <code>cdc_z</code> is the preferred name; the previous name,
+<code>cdcanthro</code>, still works but is deprecated.
+</p>
+<p>The BMI metrics include z-scores and percentiles, along with newer metrics such as the extended
+BMIz and BMI expressed as a percentage of the 50th and 95th percentiles. The extended BMI
+metrics are used for BMIs at or above the 95th percentile.
+</p>
+
+
+<h3>Usage</h3>
+
+<pre><code class='language-R'>cdc_z(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
+            sex_code = 1:2, all_vars = FALSE)
+cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
+            sex_code = 1:2, all_vars = FALSE)
+</code></pre>
+
+
+<h3>Arguments</h3>
+
+<table role = "presentation">
+<tr><td><code id="data">data</code></td>
+<td>
+<p>a <code>data.frame</code>, <code>data.table</code>, or tibble (<code>tbl_df</code>) containing the input data.
+The class of the returned object matches the class of <code>data</code>.</p>
+</td></tr>
+<tr><td><code id="age">age</code></td>
+<td>
+<p>Age in months, specified as accurately as possible. <strong>Required.</strong>
+Rows with ages &lt; 24 or &gt;= 240 months are kept, with <code>NA</code> for every metric, except
+that a child aged 730 days (23.98 months) is included; see Details.</p>
+</td></tr>
+<tr><td><code id="wt">wt</code></td>
+<td>
+<p>Weight in kg. <em>Optional.</em> If omitted, the weight metrics (<code>waz</code>, <code>wap</code>,
+<code>mod_waz</code>) are not included in the output.</p>
+</td></tr>
+<tr><td><code id="ht">ht</code></td>
+<td>
+<p>Height in cm. <em>Optional.</em> If omitted, the height metrics (<code>haz</code>, <code>hap</code>,
+<code>mod_haz</code>) are not included in the output.</p>
+</td></tr>
+<tr><td><code id="bmi">bmi</code></td>
+<td>
+<p>BMI in <code>kg/m^2</code>. <em>Optional.</em> If <code>bmi</code> is omitted but both
+<code>wt</code> and <code>ht</code> are supplied, BMI is calculated as <code>wt / (ht/100)^2</code>
+and returned as a new <code>bmi</code> column. If a <code>bmi</code> column is supplied, its
+values are used as given, and any missing values are calculated from <code>wt</code> and
+<code>ht</code> where both are present; these calculated values are used for the BMI
+metrics, but the input <code>bmi</code> column is returned unchanged. If all three of
+<code>wt</code>, <code>ht</code>, and <code>bmi</code> are omitted, the function stops with an error.</p>
+</td></tr>
+<tr><td><code id="sex_code">sex_code</code></td>
+<td>
+<p>Numeric vector of length 2, <code>c(male_code, female_code)</code>, giving
+the codes used for sex if other than 1 for boys and 2 for girls. <em>Optional.</em></p>
+</td></tr>
+<tr><td><code id="all_vars">all_vars</code></td>
+<td>
+<p>logical. If <code>TRUE</code>, also returns the L, M, and S values for BMI,
+<code>sigma</code>, and the distance-from-median metrics of Freedman et al.; see Value.
+Default is <code>FALSE</code>.</p>
+</td></tr>
+</table>
+
+
+<h3>Details</h3>
+
+<p>Column names can be given unquoted (<code>age = agemos</code>), quoted (<code>age = 'agemos'</code>),
+or by position; <code>cdc_z(data, age, wt, ht, bmi)</code> and
+<code>cdc_z(data, 'age', 'wt', 'ht', 'bmi')</code> give the same result. Naming the arguments
+is recommended, since a positional value can silently land in the wrong slot.
+</p>
+<p>The function expects the child's sex to be named <code>sex</code>; either upper- or
+lower-case is fine. You cannot have both <code>SEX</code> and <code>sex</code> in your data.
+Values can be coded as <code>1/2</code>, <code>boy(s)/girl(s)</code>, <code>b/g</code>, <code>male(s)/female(s)</code>,
+or <code>m/f</code>, in upper- or lower-case.
+</p>
+<p>If sex is numeric and not coded as 1/2, specify this in the optional <code>sex_code</code> argument;
+the code for boys is the first number.  For example, 0/1 coding would be specified as
+<code>sex_code</code> = 0:1 or <code>sex_code</code> = c(0,1).
+</p>
+<p>Weight is in kg, height is in cm, and BMI is in <code>kg/m^2</code>. Zero and negative
+measurements are treated as missing.
+</p>
+<p>At least one of <code>wt</code>, <code>ht</code>, or <code>bmi</code> must be present. Metrics that cannot be
+calculated from the supplied variables are silently omitted from the output. If a supplied
+column name doesn't exist in data (a likely typo), a warning is issued. If <code>data</code> already
+has a column with the name of an output variable (for example <code>bmiz</code>), that column is
+renamed with a <code>0</code> suffix (<code>bmiz0</code>) and a warning is issued.
+</p>
+<p>Age in months should be given as accurately as possible: the reference values are tabulated at
+half-month ages (23.5, 24.5, ..., 239.5, 240), and the L, M, and S values are linearly
+interpolated to each child's age. If ages are given as the completed number of months (as in
+NHANES), add 0.5, because a value such as 36 represents the interval <code>[36, 37)</code> months.
+If every age is a whole number, the function adds 0.5 itself during the calculations and
+warns that it has done so; the input ages are not changed.
+</p>
+<p>If age is in days, divide by 30.4375; for example, a child who is 3672 days
+old is 120.641 months old. A child who is 730 days old (exactly 2 years) is
+then 23.984 months old, slightly under the 24-month lower limit of the CDC
+charts; <code>cdc_z()</code> includes this child.
+</p>
+<p>If <code>all_vars = TRUE</code>, all variables in the Freedman et al. paper will be
+output, along with the L, M, and S values for each child and the value of
+sigma for the half-normal distribution.
+</p>
+<p>Weight, height, and (for children without obesity) BMI z-scores are calculated as
+</p>
+<p style="text-align: center;"><code class="reqn">Z = ((X / M)^L - 1) / (L \times S)</code>
+</p>
+
+<p>where <code>X</code> is the child's measurement, <code>L</code> is the Box-Cox power
+for normality for the child's sex and age, <code>M</code> is the median, and
+<code>S</code> is the coefficient of variation. When <code class="reqn">L = 0</code>, the LMS formula is
+undefined because the denominator is 0. <code>cdc_z()</code> uses the log form,
+<code class="reqn">Z = \log(X / M) / S</code> when <code class="reqn">|L| &lt; 10^{-6}</code>, while the CDC SAS program uses
+the log form when <code class="reqn">|L| &lt; 0.01</code>. <code>L</code> is close to 0 only for height at a few ages.
+For <code class="reqn">10^{-6} \le |L| &lt; 0.01</code>, the two
+height z-scores can differ slightly. The difference increases with the distance from
+the median: it is at most 0.0021 for z-scores within <code class="reqn">\pm 3</code> and 0.0058 for
+z-scores within <code class="reqn">\pm 5</code>. Reference data are the merged LMS files from the CDC (see &lsquo;See Also&rsquo;).
+</p>
+<p>For children with obesity (BMI at or above the 95th percentile), BMI percentiles are
+calculated as
+</p>
+<p style="text-align: center;"><code class="reqn">90 + 10 \times \Phi((\mathrm{BMI} - \mathrm{p95}) / \sigma)</code>
+</p>
+
+<p>where <code>p95</code> is the sex- and age-specific 95th percentile, <code class="reqn">\Phi</code> is the
+CDF of a N(0, 1) distribution (<code>pnorm()</code>), and <code>sigma</code> is the scale parameter
+of a half-normal distribution, given by the sex-specific formulas in Wei et al. and
+Hales et al. The extended z-score is the normal quantile of this percentile, capped at 8.21.
+</p>
+<p>The modified z-scores (<code>mod_waz</code>, <code>mod_haz</code>, <code>mod_bmiz</code>) express the
+distance of a measurement from the median in units of half the distance between the median
+and the +2 SD value (for measurements above the median) or the -2 SD value (below the
+median). They are frequently used to flag 'biologically implausible values', but these extreme values
+should probably be thought of as outliers.  The CDC cutpoints for these extreme values among
+2.0 to &lt;20 year-olds are:
+</p>
+
+<table>
+<tr>
+ <td style="text-align: left;">
+  <b>Description</b> </td><td style="text-align: center;"> <b>Modified z-score</b> </td><td style="text-align: center;"> <b>Low cutoff</b> </td><td style="text-align: center;"> <b>High cutoff</b> </td>
+</tr>
+<tr>
+ <td style="text-align: left;">
+  Weight-for-age </td><td style="text-align: center;"> <code>mod_waz</code> </td><td style="text-align: center;"> &lt; -5 </td><td style="text-align: center;"> &gt; 8 </td>
+</tr>
+<tr>
+ <td style="text-align: left;">
+  Height-for-age </td><td style="text-align: center;"> <code>mod_haz</code> </td><td style="text-align: center;"> &lt; -5 </td><td style="text-align: center;"> &gt; 4 </td>
+</tr>
+<tr>
+ <td style="text-align: left;">
+  BMI-for-age </td><td style="text-align: center;"> <code>mod_bmiz</code> </td><td style="text-align: center;"> &lt; -4 </td><td style="text-align: center;"> &gt; 8 
+</td>
+</tr>
+
+</table>
+
+<p>These cutpoints are based, in part, on the results of Freedman et al. (2016).
+</p>
+<p>The class of the returned object matches the class of the input <code>data</code>:
+a <code>data.frame</code> input returns a <code>data.frame</code>, a <code>data.table</code>
+returns a <code>data.table</code>, and a tibble (<code>tbl_df</code>) returns a tibble
+(provided the <span class="pkg">tibble</span> package is installed; otherwise a
+<code>data.frame</code> is returned with a warning).
+</p>
+<p>z-scores and percentiles are computed by compiled code that uses OpenMP multithreading when
+it is available. The number of threads follows <code>data.table::getDTthreads()</code> and can be
+changed with <code>data.table::setDTthreads()</code>. OpenMP is typically unavailable with
+Apple's compilers, but a configuration file enables multithreading for most Mac users from the
+binary. With a 27-million-row dataset, multithreading runs about 0.5 seconds faster on an M5 Pro Mac mini. See
+<a href="https://github.com/CDC-DNPAO/cdcanthro#multi-threading">https://github.com/CDC-DNPAO/cdcanthro#multi-threading</a>.
+</p>
+
+
+<h3>Value</h3>
+
+<p>A <code>data.table</code>, <code>data.frame</code>, or tibble containing the original
+data and various weight, height, and BMI metrics.
+</p>
+<p>If your dataset has ages that are &lt; 24 (more exactly, &lt; 730 days, or 23.98 months) or &gt;= 240 months,
+these rows will be present in the output dataset.  All calculated metrics will be NA. If this is not what you want, delete these rows before
+running <code>cdc_z()</code>.
+</p>
+<p>Variables in output (only those computable from the supplied measurements are present):
+</p>
+
+<dl>
+<dt><code>bmi</code></dt><dd><p>Added only when BMI was computed from <code>wt</code> and <code>ht</code>.</p>
+</dd>
+<dt><code>waz</code>, <code>haz</code>, <code>bmiz</code></dt><dd><p>Sex- and age-standardized z-scores for weight, height, and BMI. <code>bmiz</code> is the LMS z-score for children without obesity and the extended BMIz for children with obesity.</p>
+</dd>
+<dt><code>wap</code>, <code>hap</code>, <code>bmip</code></dt><dd><p>Sex- and age-standardized percentiles for weight, height, and BMI. <code>bmip</code> is the extended BMI percentile for children with obesity.</p>
+</dd>
+<dt><code>mod_waz</code>, <code>mod_haz</code>, <code>mod_bmiz</code></dt><dd><p>Modified z-scores used to flag biologically implausible values; see Details and the CDC SAS program.</p>
+</dd>
+<dt><code>orig_bmip</code>, <code>orig_bmiz</code></dt><dd><p>BMI percentiles and z-scores based solely on the LMS method. <code>orig_bmiz</code> and <code>bmiz</code> are identical for BMIs below the 95th percentile.</p>
+</dd>
+<dt><code>p95</code></dt><dd><p>The 95th percentile of BMI in the reference data for the child's sex and age.</p>
+</dd>
+<dt><code>bmip95</code></dt><dd><p>BMI expressed as a percentage of the 95th percentile; 120 percent is the lower threshold for severe obesity.</p>
+</dd>
+<dt><code>perc_median</code></dt><dd><p>Percent difference between the child's BMI and the median (50th percentile) BMI for the child's sex and age.</p>
+</dd>
+</dl>
+
+<p>If <code>all_vars = TRUE</code>, the following are also returned:
+</p>
+
+<dl>
+<dt><code>bmi_l</code>, <code>bmi_m</code>, <code>bmi_s</code></dt><dd><p>The L, M, and S values for BMI at the child's sex and age.</p>
+</dd>
+<dt><code>sigma</code></dt><dd><p>The scale parameter of the half-normal distribution used for the extended BMI metrics.</p>
+</dd>
+<dt><code>dist_median</code></dt><dd><p>BMI minus the median BMI (kg/m^2).</p>
+</dd>
+<dt><code>adj_dist_median</code></dt><dd><p><code>dist_median</code> adjusted for the age-related change in the spread of BMI, by scaling to the BMI distribution at 240 months (20 years).</p>
+</dd>
+<dt><code>adj_perc_median</code></dt><dd><p><code>perc_median</code> adjusted in the same way.</p>
+</dd>
+<dt><code>log_perc_median</code>, <code>adj_log_perc_median</code></dt><dd><p>Percent distance from the median on the log scale, unadjusted and adjusted.</p>
+</dd>
+</dl>
+
+<p>These metrics are described in Freedman et al. To convert a percent distance from the median
+to percent of the median, add 100.
+</p>
+
+
+<h3>Author(s)</h3>
+
+<p>David Freedman <a href="mailto:DavidSFreedman@gmail.com">DavidSFreedman@gmail.com</a></p>
+
+
+<h3>References</h3>
+
+<p>Kuczmarski RJ, Ogden CL, Guo SS, Grummer-Strawn LM, Flegal KM, Mei Z, et al.
+2000 CDC Growth Charts for the United States: methods and development.
+<em>Vital and Health Statistics Series 11, Data from the National Health Survey</em>
+2002;11(246):1&ndash;190.
+</p>
+<p>Wei R, Ogden CL, Parsons VL, Freedman DS, Hales CM.
+A method for calculating BMI z-scores and percentiles above the 95th percentile
+of the CDC growth charts. <em>Annals of Human Biology</em> 2020;47(6):514&ndash;521.
+\Sexpr[results=rd]{tools:::Rd_expr_doi("10.1080/03014460.2020.1808065")}
+</p>
+<p>Hales CM, Freedman DS, Akinbami L, Wei R, Ogden CL.
+Evaluation of alternative body mass index (BMI) metrics to monitor weight status in
+children and adolescents with extremely high BMI using CDC BMI-for-age growth charts.
+<em>Vital and Health Statistics Series 2</em> 2022;(197):1&ndash;42.
+\Sexpr[results=rd]{tools:::Rd_expr_doi("10.15620/cdc:121711")} <a href="https://stacks.cdc.gov/view/cdc/121711">https://stacks.cdc.gov/view/cdc/121711</a>
+</p>
+<p>Freedman DS, Lawman HG, Pan L, Skinner AC, Allison DB, McGuire LC, Blanck HM (2016).
+The prevalence and validity of high, biologically implausible values of weight,
+height, and BMI among 8.8 million children.
+<em>Obesity (Silver Spring)</em>, <b>24</b>(5), 1132&ndash;1139.
+\Sexpr[results=rd]{tools:::Rd_expr_doi("10.1002/oby.21446")}
+</p>
+<p>Freedman DS, Woo JG, Ogden CL, Xu JH, Cole TJ.
+Distance and Percent Distance from Median BMI as Alternatives to BMI z-score.
+<em>British Journal of Nutrition</em> 2020;124(5):493&ndash;500.
+\Sexpr[results=rd]{tools:::Rd_expr_doi("10.1017/S0007114519002046")}
+</p>
+
+
+<h3>See Also</h3>
+
+<p><code>who_z</code> for standardized values for children under 5 years based on the WHO standards,
+and <code>gradual_z</code> for a weighted average of the WHO and CDC z-scores between 2 and 5 years.
+<code>NHanes</code> for the example data.
+</p>
+<p>CDC LMS percentile data files: <a href="https://www.cdc.gov/growthcharts/percentile_data_files.htm">https://www.cdc.gov/growthcharts/percentile_data_files.htm</a>
+</p>
+<p>CDC extended BMI data files: <a href="https://www.cdc.gov/growthcharts/extended-bmi-data-files.htm">https://www.cdc.gov/growthcharts/extended-bmi-data-files.htm</a>
+</p>
+<p>CDC SAS programs and more information on <code>agemos</code> in Table 1 of
+<a href="https://www.cdc.gov/growth-chart-training/hcp/computer-programs/sas.html">https://www.cdc.gov/growth-chart-training/hcp/computer-programs/sas.html</a>
+</p>
+
+
+<h3>Examples</h3>
+
+<pre><code class='language-R'># Two boys and two girls, all 10 years old (120.5 months). bmi is
+# computed from wt and ht because it is not supplied.
+d &lt;- data.frame(sex = c(1, 1, 2, 2), agemos = 120.5,
+                wt = c(30, 65, 30, 65), ht = c(135, 144, 135, 144))
+out &lt;- cdc_z(d, age = agemos, wt = wt, ht = ht)
+round(out, 2)
+
+# The heavier child of each sex has a BMI above the 95th percentile, so
+# bmiz and bmip are the extended values. orig_bmiz and orig_bmip are the
+# LMS values, which compress very high BMIs into a narrow range.
+out[, c("sex", "bmi", "bmip95", "orig_bmiz", "bmiz", "orig_bmip", "bmip")]
+
+# all_vars = TRUE adds L, M, S, sigma and the distance-from-median metrics
+names(cdc_z(d, age = agemos, wt = wt, ht = ht, all_vars = TRUE))
+
+# Column names can also be quoted or given by position. Whole-number ages
+# are completed months, so 0.5 is added (with a warning). A missing
+# measurement gives NA for that child's metrics, and an age outside 24 to
+# &lt; 240 months (here, 20) gives NA for all metrics, but the row is kept.
+d &lt;- data.frame(sex = c(1, 2, 1, 2, 2),
+                age = c(141, 54, 217, 155, 20),
+                wt  = c(57, 25, 72, NA, 11),
+                ht  = c(143, 102, 166, 169, 85))
+round(cdc_z(d, "age", "wt", "ht"), 2)
+
+# Sex coded 0/1 (boys = 0) needs sex_code; text codes are recognized directly
+d &lt;- data.frame(sex = c(0, 1, 0), age = c(120.5, 60.5, 180.5), wt = c(40, 25, 65))
+cdc_z(d, age, wt, sex_code = 0:1)
+d$sex &lt;- c("M", "F", "boy")
+cdc_z(d, age, wt)
+
+# tibble input returns a tibble (requires the tibble package)
+if (requireNamespace("tibble", quietly = TRUE)) {
+  cdc_z(tibble::as_tibble(d), age, wt)
+}
+
+# NHanes (a data.table): ages are completed months, so cdc_z() adds 0.5
+# and warns. Adding 0.5 yourself gives the same result without the warning.
+library(data.table)
+head(NHanes)
+out1 &lt;- cdc_z(NHanes, agemos, wt, ht, bmi)
+d &lt;- copy(NHanes)[, agemos := agemos + 0.5]
+out2 &lt;- cdc_z(d, agemos, wt, ht, bmi)
+all.equal(out1$bmiz, out2$bmiz)
+head(out2[, .(seqn, sex, agemos, waz, haz, bmiz, bmip)])
+</code></pre>
+
+</main>
+
+</div>
+</body></html>
