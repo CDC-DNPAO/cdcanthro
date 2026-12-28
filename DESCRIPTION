@@ -9,16 +9,7 @@ Authors@R: c(
            comment = c(ORCID = "0000-0001-8014-0289")),
     person("Carrie", "Daymont",
            role = "ctb",
-           email = "cdaymont@pennstatehealth.psu.edu"),
-    person("Evan", "Miller",
-           role = c("ctb", "cph"),
-           comment = "Author of ReadStat; see inst/COPYRIGHTS"),
-    person("haven authors",
-           role = c("ctb", "cph"),
-           comment = "Lists of SAS date and time formats; see inst/COPYRIGHTS"),
-    person("pandas contributors",
-           role = c("ctb", "cph"),
-           comment = "SAS test files and file layout; see inst/COPYRIGHTS")
+           email = "cdaymont@pennstatehealth.psu.edu")
   )
 Description: Calculation of sex- and age-standardized growth metrics using
     the LMS method (lambda-mu-sigma). The package includes functions for the CDC 
@@ -30,11 +21,8 @@ Description: Calculation of sex- and age-standardized growth metrics using
     at the CDC 2nd percentile the following day. The gradual_z() function
     reduces the WHO vs CDC differences among 2- to 5-year-olds by taking a weighted
     average of the two z-scores as described in Daymont et al. (2025) 
-    <doi:10.1542/peds.2025-070697>. The fread_sas() function ("fast read
-    'SAS'") reads 'SAS' data files (.sas7bdat) quickly, in compiled code, and
-    fread_xpt() reads 'SAS' transport files (.xpt).
+    <doi:10.1542/peds.2025-070697>.
 License: GPL-3
-Copyright: See file inst/COPYRIGHTS (fread_sas() and fread_xpt()).
 URL: https://github.com/CDC-DNPAO/cdcanthro
 BugReports: https://github.com/CDC-DNPAO/cdcanthro/issues
 Language: en-US
@@ -43,6 +31,6 @@ LazyData: true
 ByteCompile: true
 Depends: R (>= 3.5.0)
 Imports: data.table (>= 1.15.0), stats, utils
-Suggests: tibble, callr, testthat (>= 3.1.5), knitr, rmarkdown, haven
+Suggests: tibble, callr, testthat (>= 3.1.5), knitr, rmarkdown
 VignetteBuilder: knitr
 Config/testthat/edition: 3

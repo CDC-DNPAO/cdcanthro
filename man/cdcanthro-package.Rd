@@ -19,9 +19,6 @@ Calculation of sex- and age-standardized growth metrics using
     resulting, in large part, from the use of different reference data.  For example, a girl 
     weighing 9.9 kg would be at the WHO 11th percentile the day before her second birthday 
     and at the CDC 2nd percentile the following day.
-
-    The package also includes fread_sas(), a fast reader for SAS data files (.sas7bdat),
-    fread_xpt(), for SAS transport files (.xpt), and sas_vars(), which lists the variables in a SAS file without reading the data.
     }
 \author{
 David S Freedman
@@ -30,11 +27,8 @@ Maintainer: David S Freedman <DavidSFreedman@gmail.com>
 
 Other contributors:
 \itemize{
-  \item Carrie Daymont \email{cdaymont@pennstatehealth.psu.edu} [contributor]
-  \item Evan Miller (author of ReadStat), the haven authors, and the pandas contributors
-    [contributors, copyright holders]; see the file COPYRIGHTS in the installed package}
+  \item Carrie Daymont \email{cdaymont@pennstatehealth.psu.edu} [contributor]}
 }
 \seealso{
-\code{\link{cdc_z}}, \code{\link{who_z}}, \code{\link{gradual_z}},
-\code{\link{fread_sas}}, \code{\link{fread_xpt}} and \code{\link{sas_vars}}
+\code{\link{cdc_z}}, \code{\link{who_z}}, \code{\link{gradual_z}}
 }

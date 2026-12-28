@@ -8,7 +8,7 @@
 `cdcanthro` calculates sex- and age-standardized z-scores, percentiles and
 related metrics for weight, height (or length), BMI and head circumference
 in children, using the LMS (lambda-mu-sigma) method and the reference
-tables of the CDC Growth Charts and the WHO Child Growth Standards. In addition to the growth chart functions, the `fread_sas()` function is 5 to 10 times faster than `haven::read_sas()` for reading many sas7bdat files. See `?fread_sas`.
+tables of the CDC Growth Charts and the WHO Child Growth Standards.
 
 Three growth chart functions:
 
@@ -31,19 +31,11 @@ children with obesity, and is checked against SAS output in the package
 tests. The functions are written with `data.table` so they're fast even
 in very large (eg, 100 M records) datasets. 
 
-`fread_sas()` ("fast read SAS") reads SAS data files (.sas7bdat) into a
-data.table using compiled C++. The function can also use OpenMP multi-threading for
-numeric variables and SAS character variables are converted to factors with the
-factor_levels argument. Character variables with values that repeat, such as IDs, are also read quickly. 
-`fread_sas()` is about 10 times faster than `haven::read_sas()` for numeric data.
-`fread_xpt()` does the same for SAS transport files (.xpt), such as NHANES data files, and can read a zipped file (.zip) directly.
-
-Use of AI. Parts of cdcanthro, including all the code for `fread_sas()` and `fread_xpt()`, 
-were written with Claude (Opus 5.5), an AI model from Anthropic. David Freedman 
-reviewed the changes and is responsible for the package. Results are tested 
-against the CDC SAS program, the WHO anthro package and haven; `fread_sas` was 
-tested on numerous sas7bdat datasets. Claude was also used to improve the 
-performance of `cdc_z()` and `who_z()`.
+Use of AI. Parts of cdcanthro were written with Claude (Opus 5.5), an AI model
+from Anthropic, which was also used to improve the performance of `cdc_z()` and
+`who_z()`. David Freedman reviewed the changes and is responsible for the
+package. Results are tested against the CDC SAS program and the WHO anthro
+package.
 
 ## Installation
 
@@ -193,8 +185,7 @@ citation("cdcanthro")
 
 `cdc_z()` and `who_z()` compute z-scores, and `cdc_z()` also computes
 percentiles, with compiled routines that run in parallel with OpenMP.
-`fread_sas()` and `fread_xpt()` use several threads to read the file and to decode numeric
-variables and factors. Results are identical for any number of threads; only
+Results are identical for any number of threads; only
 speed differs. For `cdc_z()` with a 27-million-row dataset on an M6 Mac mini,
 multi-threading saves about 0.5 seconds.
 
