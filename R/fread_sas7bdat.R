@@ -163,6 +163,15 @@ sb_r_names <- function(x) {
 
 # Positions in `sas_names` of the variables in `cols` (all if NULL). Each
 # name may be given as the SAS name or as the R name from sb_r_names().
+# SAS does not treat the years 4000 and 8000 as leap years, so from 1 March 4000
+# its dates are a day behind R's, and from 1 March 8000 two days. This matters
+# for 31DEC9999, often used for "no end date". `day` is 1 for dates and 86400 for
+# datetimes. The two numbers are the SAS dates of 1 March 4000 and 1 March 8000.
+sb_sas_leap <- function(x, day) {
+  if (suppressWarnings(max(x, na.rm = TRUE)) < 745154 * day) return(x)
+  x + day * ((x >= 745154 * day) + (x >= 2206123 * day))
+}
+
 sb_match_cols <- function(cols, sas_names) {
   if (is.null(cols)) return(seq_along(sas_names))
   sel <- match(cols, sas_names)
@@ -827,10 +836,10 @@ sb_as_date <- function(x, format) {
   time <- c("TIME", "TIMEAMPM", "NLTIM", "TOD", "HOUR", "HHMM", "MMSS",
             "IS8601T", "B8601T", "B8601LZ", "E8601T", "E8601LZ")
   if (pre(datetime))
-    return(structure(x - 315619200, class = c("POSIXct", "POSIXt"),
+    return(structure(sb_sas_leap(x, 86400) - 315619200, class = c("POSIXct", "POSIXt"),
                      tzone = "UTC"))
   if (pre(date) || f %in% date_exact)
-    return(structure(x - 3653, class = "Date"))
+    return(structure(sb_sas_leap(x, 1) - 3653, class = "Date"))
   if (pre(time))
     return(structure(x, units = "secs", class = c("hms", "difftime")))
   x
@@ -848,10 +857,17 @@ sb_fallback <- function(file, cols, n_max, why, fallback, factor_levels = 0L,
   if (!is.null(cols)) x <- x[cols]
   x <- as.data.table(x)
   setnames(x, sb_r_names(names(x)))
-  # haven always converts dates and keeps labels; undo that if not wanted
+  # haven always converts dates and keeps labels; undo that if not wanted. Before
+  # version 2.6.0 it did not correct dates after February 4000 (see sb_sas_leap()).
+  leap <- utils::packageVersion("haven") >= "2.6.0"
   for (j in seq_along(x)) {
-    if (!dates && inherits(x[[j]], c("Date", "POSIXct", "difftime")))
-      set(x, j = j, value = sb_undate(x[[j]]))
+    z <- x[[j]]
+    if (!dates && inherits(z, c("Date", "POSIXct", "difftime"))) {
+      set(x, j = j, value = sb_undate(z, leap))
+    } else if (!leap && inherits(z, c("Date", "POSIXct"))) {
+      y <- as.vector(sb_undate(z, FALSE))
+      set(x, j = j, value = z + (sb_sas_leap(y, if (inherits(z, "Date")) 1 else 86400) - y))
+    }
     if (!labels) setattr(x[[j]], "label", NULL)
   }
   # The same factor rule as for files decoded here
@@ -867,11 +883,12 @@ sb_fallback <- function(file, cols, n_max, why, fallback, factor_levels = 0L,
 }
 
 # The number SAS stores for a date, datetime or time: the reverse of
-# sb_as_date(). Keeps the variable label.
-sb_undate <- function(x) {
-  add <- if (inherits(x, "Date")) 3653 else
-    if (inherits(x, "POSIXct")) 315619200 else 0
-  y <- as.vector(unclass(x)) + add
+# sb_as_date(). Keeps the variable label. `leap`: does x have the correction made
+# by sb_sas_leap()?
+sb_undate <- function(x, leap = TRUE) {
+  day <- if (inherits(x, "Date")) 1 else if (inherits(x, "POSIXct")) 86400 else 0
+  y <- as.vector(unclass(x)) + 3653 * day
+  if (leap && day > 0) y <- y - day * ((y >= 745155 * day) + (y >= 2206125 * day))
   attr(y, "label") <- attr(x, "label")
   y
 }

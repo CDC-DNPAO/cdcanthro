@@ -710,6 +710,38 @@ test_that("factor_levels also applies to files read with haven", {
                ignore_attr = c("format.sas", "width", "haven_meta"))
 })
 
+test_that("dates after the year 4000 are right", {
+  # SAS has no 29 February in the years 4000 and 8000; 2936547 is its 31DEC9999
+  s <- c(0, 24466, 745153, 745154, 2206122, 2206123, 2936547, NA)
+  d <- c("1960-01-01", "2026-12-26", "4000-02-28", "4000-03-01", "8000-02-28",
+         "8000-03-01", "9999-12-31", NA)
+  x <- cdcanthro:::sb_as_date(s, "DATE9")
+  expect_identical(format(x), d)
+  expect_identical(cdcanthro:::sb_undate(x), s)
+  t <- cdcanthro:::sb_as_date(s * 86400 + 86399.5, "DATETIME20.")
+  expect_identical(format(t, "%Y-%m-%d %H:%M:%S"),
+                   ifelse(is.na(d), NA, paste(d, "23:59:59")))
+  expect_identical(cdcanthro:::sb_undate(t), s * 86400 + 86399.5)
+  for (e in list(numeric(0), NA_real_, c(NA_real_, NA_real_)))
+    expect_silent(expect_identical(as.numeric(cdcanthro:::sb_as_date(e, "DATE9")), e))
+
+  # Files with these dates, read directly, and with haven (any version)
+  skip_if_not_installed("haven")
+  f <- tempfile(fileext = ".sas7bdat")
+  g <- tempfile(fileext = ".xpt")
+  df <- data.frame(d = structure(s - 3653, class = "Date"))    # as SAS stores them
+  if (utils::packageVersion("haven") >= "2.6.0") df$d <- as.Date(d)
+  suppressWarnings(haven::write_sas(df, f))
+  haven::write_xpt(df, g)
+  expect_identical(format(fread_sas(f)$d), d)
+  expect_identical(format(fread_xpt(g)$d), d)
+  expect_equal(fread_sas(f, dates = FALSE)$d, s, ignore_attr = TRUE)
+  fb <- function(dates) suppressMessages(
+    cdcanthro:::sb_fallback(f, NULL, Inf, "a test", TRUE, 0L, dates))
+  expect_identical(format(fb(TRUE)$d), d)
+  expect_equal(fb(FALSE)$d, s, ignore_attr = TRUE)
+})
+
 test_that("dates and labels also apply to files read with haven", {
   skip_if_not_installed("haven")
   plain <- sas_fixture("test1.sas7bdat")
