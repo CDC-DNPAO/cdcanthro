@@ -91,7 +91,7 @@ where \code{X} is the child's measurement, \code{L} is the Box-Cox power
 for normality for the child's sex and age, \code{M} is the median, and
 \code{S} is the coefficient of variation. When \eqn{L = 0}, the LMS formula is
 undefined because the denominator is 0. \code{cdc_z()} uses the log form,
-\eqn{Z = \log(X / M) / S}, when \eqn{|L| < 10^{-6}}, while the CDC SAS program uses
+\eqn{Z = \log(X / M) / S} when \eqn{|L| < 10^{-6}}, while the CDC SAS program uses
 the log form when \eqn{|L| < 0.01}. \code{L} is close to 0 only for height at a few ages.
 For \eqn{10^{-6} \le |L| < 0.01}, the two
 height z-scores can differ slightly. The difference increases with the distance from
