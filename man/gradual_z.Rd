@@ -142,8 +142,8 @@ gradual_z(d, agedays, who_waz, waz, who_lhaz, haz, who_bmiz, bmiz)
 gradual_z(d)
 
 # Typical use: who_z() and cdc_z() on the same data, then gradual_z().
-# NHanes (a data.table) has age in completed months and in days; cdc_z()
-# needs months, with 0.5 added. bmi is dropped so both functions compute
+# NHanes (a data.table) has age in completed months and in days. cdc_z()
+# is given months here, with 0.5 added. bmi is dropped so both functions compute
 # it from wt and the length/height column.
 library(data.table)
 d <- NHanes[agedays <= 1826]       # a subset is already a copy
