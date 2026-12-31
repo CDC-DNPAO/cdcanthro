@@ -98,8 +98,9 @@ If \code{units_age} is given, it is always used, even if it conflicts with the n
 column. For example, \code{agemos} is taken to be in days if \code{units_age = "days"}; if the
 ages are really in months, all of the metrics will be \code{NA}, with a warning.
 
-If age is in days, use \code{units_age = "days"}. The function then divides age by 30.4375; for
-example, a child who is 3672 days old is 120.641 months old. This is better than doing the
+To use age in days in the calculations, either use an age column named \code{agedays} or specify
+\code{units_age = "days"}. (If a different column is used for age, \code{agedays} is ignored.)
+The function then divides age by 30.4375; for example, a child who is 3672 days old is 120.641 months old. This is better than doing the
 conversion yourself, because 0.5 is never added to ages given in days. Every 487 days is a
 whole number of months (1461 days is exactly 48 months), so if all of the ages that you convert
 happen to be whole numbers, 0.5 would be added to them. A child who is 730 days old (exactly 2 years) is
