@@ -69,6 +69,23 @@ them.
 either use an age column named `agedays` or specify `units_age = "days"`;
 `cdc_z()` then divides age by 30.4375 and never adds 0.5.
 
+If you have dates of birth and measurement, subtract them to get age in days.
+Use `as.numeric()`, because the difference between two dates is a `difftime`,
+which `cdc_z()` does not accept as an age:
+
+```{r dates}
+visits <- data.table(sex = c(1, 2),
+                     birth_date = as.Date(c("2018-03-15", "2012-07-01")),
+                     visit_date = as.Date(c("2023-09-20", "2024-01-10")),
+                     wt = c(20.1, 41.3), ht = c(113.2, 149.5))
+visits[, agedays := as.numeric(visit_date - birth_date)]
+cdc_z(visits, age = agedays, wt = wt, ht = ht,
+      units_age = "days")[, .(sex, agedays, waz, haz, bmiz)]
+```
+
+If the dates include times, convert them with `as.Date()` first; otherwise the
+difference may not be in days.
+
 ## CDC growth charts: `cdc_z()`
 
 ```{r cdc}
