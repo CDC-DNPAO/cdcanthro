@@ -63,7 +63,8 @@ str(NHanes)
 *completed* months: 36 means 36.0 to < 37.0 months. Adding 0.5 places each
 child at the midpoint of the month. `cdc_z()` does this itself, with a
 warning, when every age is a whole number. Give ages as precisely as you have
-them; to convert days to months, divide by 30.4375.
+them. If age is in days, use `units_age = "days"`; `cdc_z()` then divides by
+30.4375 and never adds 0.5.
 
 ## CDC growth charts: `cdc_z()`
 
@@ -154,8 +155,8 @@ used as an example:
 
 ```{r jump}
 girl <- data.table(sex = 2L, agedays = c(729L, 731L), wt = 9.9)
-girl[, agemos := agedays / 30.4375]
-girl <- cdc_z(who_z(girl, agedays = agedays, wt = wt), age = agemos, wt = wt)
+girl <- who_z(girl, agedays = agedays, wt = wt)
+girl <- cdc_z(girl, age = agedays, wt = wt, units_age = "days")
 girl[, .(agedays, who_waz, who_pct = 100 * pnorm(who_waz), waz, cdc_pct = wap)]
 ```
 

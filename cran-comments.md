@@ -2,6 +2,9 @@
 
 This is an update from 0.7.0 to 0.8.0.
 
+* cdc_z() has a new argument, units_age ("months", the default, or "days").
+  It is the last argument, so existing calls are unaffected, except that an age
+  column named agedays is now taken to be in days rather than months.
 * cdc_z() now includes a child aged 730 days (2.0 years). With age in months
   = days / 30.4375, this child is 23.98 months old, just under the 24-month
   lower limit of the CDC charts, and previously got NA.

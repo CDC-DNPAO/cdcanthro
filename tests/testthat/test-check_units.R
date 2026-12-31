@@ -119,8 +119,9 @@ test_that("cdc_z warns when age looks like years, and results are NA", {
 })
 
 test_that("cdc_z warns when age looks like days", {
-  d <- data.frame(sex = 1, agedays = c(800.2, 2000.1, 5000.7), wt = 6, ht = 60)
-  msgs <- warnings_from(cdc_z(d, age = agedays))
+  # not named agedays, which would be read as days (see test-units_age.R)
+  d <- data.frame(sex = 1, age_d = c(800.2, 2000.1, 5000.7), wt = 6, ht = 60)
+  msgs <- warnings_from(cdc_z(d, age = age_d))
   expect_warns_with(msgs, pat_days)
 })
 

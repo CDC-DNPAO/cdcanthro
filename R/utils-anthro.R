@@ -146,10 +146,13 @@ normalize_sex <- function(sx, sex_code = 1:2) {
 # median length/height is also > 65 cm. In the WHO standard, +3 SD length at
 # 72 days is about 65 cm, so if the median is >65, the sample is unlikely
 # to be 0-72 days.
+# `units_age` is how the caller of cdc_z() gave the ages. cdc_z() converts days
+# to months first, so `age` is in months either way (unit = "months"), but the
+# likely mistake, and so the message, differs.
 # With more than n_check (50,000) rows, medians are taken over n_check evenly
 # spaced rows.
 check_units <- function(age, unit = c("months", "days"), ht = NULL,
-                        n_check = 5e4L) {
+                        n_check = 5e4L, units_age = "months") {
   unit <- match.arg(unit)
 
   # Median of an evenly spaced subsample: fast, deterministic, no RNG side effects
@@ -170,9 +173,13 @@ check_units <- function(age, unit = c("months", "days"), ht = NULL,
 
   if (unit == "months") {
     if (mx < 730 / 30.4375) { # so the an age of 730 days is included
-      warning("All ages are < 24 months, so all CDC results are NA. ",
-              "Is age in years or days?", call. = FALSE)
-    } else {
+      if (units_age == "days")
+        warning("All ages are < 730 days, so all CDC results are NA. ",
+                "Is age in months or years?", call. = FALSE)
+      else
+        warning("All ages are < 24 months, so all CDC results are NA. ",
+                "Is age in years or days?", call. = FALSE)
+    } else if (units_age == "months") {
       med_age <- med(age)
       if (!is.na(med_age) && med_age > 240)
         warning("Median age is ", format(med_age, digits = 4),

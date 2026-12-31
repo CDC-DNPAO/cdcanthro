@@ -12,6 +12,17 @@
   return to the released version, use install.packages("cdcanthro").
 * fread_sas(), fread_xpt() and sas_vars(), which were in development versions of
   0.8.0 but not in any CRAN release, are now in a separate package, SASonic.
+* cdc_z() has a new argument, units_age, which is "months" (the default) or
+  "days". With units_age = "days", ages are divided by 30.4375 for the
+  calculations, the default age column is agedays, and 0.5 months is never
+  added. If units_age is not given and the age column is named agedays, the
+  ages are taken to be in days, with a message; previously they were treated
+  as months. If units_age = "months" is given for a column named agedays, the
+  ages are taken to be in months, and a message notes the contradiction. If
+  age is not given and there is no agemos column, agedays is used if present,
+  with a message; previously this was an error. (If ages were converted to months before calling cdc_z(), and all of
+  them were whole numbers, such as 1461 days = 48 months, 0.5 was added with a
+  warning.) Other existing calls are unaffected.
 * cdc_z() now includes a child aged 730 days (2.0 years). With age in months
   = days / 30.4375, this child is 23.98 months old, just under the 24-month
   lower limit of the CDC charts, and previously got NA. The age is used as

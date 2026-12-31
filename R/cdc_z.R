@@ -4,8 +4,8 @@
 # percentile.
 #
 # Pipeline: validate arguments -> build a thin `work` table (age, sex,
-# measurements) in the input's row order -> align ages (+0.5 for completed
-# months) -> interpolate the reference L, M, S to the ages present -> look
+# measurements) in the input's row order, converting ages in days to months
+# -> align ages (+0.5 for completed months) -> interpolate the reference L, M, S to the ages present -> look
 # up each row's reference values by index -> compute z-scores, percentiles
 # and the extended BMI metrics on `work` -> bind the requested columns to
 # the input and return it in the input's class.
@@ -47,7 +47,8 @@ cdc_z <- function(data,
                       ht = ht,
                       bmi = bmi,
                       sex_code = 1:2,
-                      all_vars = FALSE
+                      all_vars = FALSE,
+                      units_age = c("months", "days")
                       )
 {
 
@@ -64,6 +65,8 @@ cdc_z <- function(data,
   # Check sex_code before any other work, so a bad value fails at once.
   # validate_sex_code() (utils-anthro.R)
   validate_sex_code(sex_code)
+  units_given <- !missing(units_age)
+  units_age   <- match.arg(units_age)
 
   # Work in a new data.table container, so the caller's object is never
   # modified, and remember the input's class for the return value.
@@ -79,11 +82,41 @@ cdc_z <- function(data,
   # in data, $has is FALSE and the metrics that need it are left out of the
   # output; a supplied name that isn't a column (a likely typo) gives a
   # warning. resolve_col_name() and resolve_optional_var() (utils-anthro.R)
-  age_var <- resolve_col_name(substitute(age))
+  #
+  # If age is not given, the default column is agemos, or agedays if units_age
+  # is "days" or there is no agemos column.
+  no_agemos <- FALSE   # TRUE if agedays is used because there is no agemos
+  if (missing(age)) {
+    if (!any(c("agemos", "agedays") %in% names(data)))
+      stop("'age' was not given, and neither 'agemos' nor 'agedays' was found in data.")
+    no_agemos <- units_age == "months" && !"agemos" %in% names(data)
+    age_var   <- if (units_age == "days" || no_agemos) "agedays" else "agemos"
+  } else {
+    age_var <- resolve_col_name(substitute(age))
+  }
+  # A column named agedays is in days throughout this package, so it is read as
+  # days unless the caller sets units_age. An explicit units_age = "months" is
+  # followed, with a message. Other names are never interpreted.
+  if (age_var == "agedays") {
+    if (!units_given) {
+      units_age <- "days"
+      if (no_agemos)
+        message("'age' was not given and there is no 'agemos' column, so 'agedays' ",
+                "is used, with ages in days.")
+      else
+        message("Age is taken to be in days because the age column is named 'agedays'. ",
+                "Set units_age to avoid this message.")
+    } else if (units_age == "months") {
+      message(if (no_agemos) "There is no 'agemos' column, so 'agedays' is used, "
+              else "The age column is named 'agedays', ",
+              "but units_age = \"months\". The ages are taken to be in months; ",
+              "if they are in days, use units_age = \"days\".")
+    }
+  }
   if (!age_var %in% names(data))
     stop("Age variable '", age_var, "' not found in data.")
   if (!is.numeric(data[[age_var]]))
-    stop("Age variable '", age_var, "' must be numeric (age in months).")
+    stop("Age variable '", age_var, "' must be numeric (age in ", units_age, ").")
 
   wt_arg  <- resolve_optional_var(data, substitute(wt),  missing(wt),  "wt")
   ht_arg  <- resolve_optional_var(data, substitute(ht),  missing(ht),  "ht")
@@ -131,6 +164,8 @@ cdc_z <- function(data,
     age  = data[[age_var]],
     sex_n = sex_n
   )
+  # Everything below uses months; the caller's age column is not changed.
+  if (units_age == "days") set(work, j = "age", value = work$age / 30.4375)
 
   if (nrow(work) > 0L && all(is.na(work$sex_n)))
     stop("No valid sex values found. Expected M/F, ",
@@ -154,17 +189,21 @@ cdc_z <- function(data,
   set_nonpositive_na(work, c("bmi"))
 
   # check units - see utils file
-  check_units(work$age, "months", ht = if (has_ht) work$ht)
+  check_units(work$age, "months", ht = if (has_ht) work$ht,
+              units_age = units_age)
 
   # --- AGE ALIGNMENT ---
   # If no age has a fractional part, the ages are taken to be completed
   # months (as NHANES reports them) and 0.5 is added so that 36 means the
   # midpoint of [36, 37). One non-integer age anywhere disables this and
   # the ages are used as given. The caller's data are not modified.
+  # Not done for ages in days, which are already exact: every 487 days is a
+  # whole number of months (e.g. 1461 / 30.4375 = 48).
   uages <- unique(work$age)
   uages <- uages[!is.na(uages)]
 
-  if (length(uages) > 0L && !any(abs(uages - round(uages)) > 1e-8)) {
+  if (units_age == "months" && length(uages) > 0L &&
+      !any(abs(uages - round(uages)) > 1e-8)) {
     warning("All ages are integers so 0.5 months has been added before the ",
             "calculations to align with CDC intervals. See Details. ",
             "The input data was not modified.")

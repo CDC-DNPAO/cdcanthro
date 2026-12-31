@@ -1,3 +1,5 @@
+\newcommand{\gap}{\ifelse{html}{\out{&nbsp;&nbsp;&nbsp;}}{\ifelse{latex}{\out{~~~}}{}}}
+\newcommand{\sep}{\ifelse{text}{|}{}}
 \name{cdc_z}
 \alias{cdc_z}
 \alias{cdcanthro}
@@ -18,16 +20,19 @@ metrics are used for BMIs at or above the 95th percentile.
 }
 \usage{
 cdc_z(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
-            sex_code = 1:2, all_vars = FALSE)
+            sex_code = 1:2, all_vars = FALSE,
+            units_age = c("months", "days"))
 cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
             sex_code = 1:2, all_vars = FALSE)
 }
 \arguments{
   \item{data}{a \code{data.frame}, \code{data.table}, or tibble (\code{tbl_df}) containing the input data.
         The class of the returned object matches the class of \code{data}.}
-  \item{age}{Age in months, specified as accurately as possible. \strong{Required.}
-        Rows with ages < 24 or >= 240 months are kept, with \code{NA} for every metric, except
-        that a child aged 730 days (23.98 months) is included; see Details.}
+  \item{age}{Age in months or days (see \code{units_age}), specified as accurately as possible.
+        If not given, the column \code{agemos} is used, or \code{agedays} if there is no
+        \code{agemos} or if \code{units_age = "days"}. Rows with ages < 24 or >= 240 months are
+        kept, with \code{NA} for every metric, except that a child aged 730 days (23.98 months)
+        is included; see Details.}
   \item{wt}{Weight in kg. \emph{Optional.} If omitted, the weight metrics (\code{waz}, \code{wap},
         \code{mod_waz}) are not included in the output.}
   \item{ht}{Height in cm. \emph{Optional.} If omitted, the height metrics (\code{haz}, \code{hap},
@@ -44,6 +49,9 @@ cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
   \item{all_vars}{logical. If \code{TRUE}, also returns the L, M, and S values for BMI,
        \code{sigma}, and the distance-from-median metrics of Freedman et al.; see Value.
        Default is \code{FALSE}.}
+  \item{units_age}{Units of \code{age}: \code{"months"} (the default) or \code{"days"}. If not
+       given, a column named \code{agedays} is taken to be in days. The age column in the output
+       is not changed. See Details.}
 }
 \details{
 Column names can be given unquoted (\code{age = agemos}), quoted (\code{age = 'agemos'}),
@@ -71,13 +79,30 @@ renamed with a \code{0} suffix (\code{bmiz0}) and a warning is issued.
 
 Age in months should be given as accurately as possible: the reference values are tabulated at
 half-month ages (23.5, 24.5, \ldots, 239.5, 240), and the L, M, and S values are linearly
-interpolated to each child's age. If ages are given as the completed number of months (as in
-NHANES), add 0.5, because a value such as 36 represents the interval \code{[36, 37)} months.
+interpolated to each child's age. If ages in months are given as the completed number of months
+(as in NHANES), add 0.5, because a value such as 36 represents the interval \code{[36, 37)} months.
 If every age is a whole number, the function adds 0.5 itself during the calculations and
 warns that it has done so; the input ages are not changed.
 
-If age is in days, divide by 30.4375; for example, a child who is 3672 days
-old is 120.641 months old. A child who is 730 days old (exactly 2 years) is
+The units of age depend on \code{units_age} and on the name of the age column:
+
+\tabular{llll}{
+  \bold{Age column}\gap \tab \sep \bold{units_age}\gap \tab \sep \bold{units_age}\gap \tab \sep \bold{units_age} \cr
+  \gap \tab \sep \bold{not given}\gap \tab \sep \bold{= "months"}\gap \tab \sep \bold{= "days"} \cr
+  agemos\gap \tab \sep months\gap \tab \sep months\gap \tab \sep days (warning) \cr
+  agedays\gap \tab \sep days (message)\gap \tab \sep months (message)\gap \tab \sep days \cr
+  any other name\gap \tab \sep months\gap \tab \sep months\gap \tab \sep days \cr
+}
+
+If \code{units_age} is given, it is always used, even if it conflicts with the name of the age
+column. For example, \code{agemos} is taken to be in days if \code{units_age = "days"}; if the
+ages are really in months, all of the metrics will be \code{NA}, with a warning.
+
+If age is in days, use \code{units_age = "days"}. The function then divides age by 30.4375; for
+example, a child who is 3672 days old is 120.641 months old. This is better than doing the
+conversion yourself, because 0.5 is never added to ages given in days. Every 487 days is a
+whole number of months (1461 days is exactly 48 months), so if all of the ages that you convert
+happen to be whole numbers, 0.5 would be added to them. A child who is 730 days old (exactly 2 years) is
 then 23.984 months old, slightly under the 24-month lower limit of the CDC
 charts; \code{cdc_z()} includes this child.
 
@@ -232,6 +257,10 @@ d <- data.frame(sex = c(1, 2, 1, 2, 2),
                 wt  = c(57, 25, 72, NA, 11),
                 ht  = c(143, 102, 166, 169, 85))
 round(cdc_z(d, "age", "wt", "ht"), 2)
+
+# Age in days, as used by who_z() and gradual_z()
+d <- data.frame(sex = c(1, 2), agedays = c(1461, 3672), wt = c(16, 35), ht = c(102, 140))
+cdc_z(d, age = agedays, wt = wt, ht = ht, units_age = "days")
 
 # Sex coded 0/1 (boys = 0) needs sex_code; text codes are recognized directly
 d <- data.frame(sex = c(0, 1, 0), age = c(120.5, 60.5, 180.5), wt = c(40, 25, 65))

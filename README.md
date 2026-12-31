@@ -97,8 +97,8 @@ gradual_z(both)[, .(agedays, who_waz, waz, grad_waz)]
 
 Notes:
 
-* Weight in kg, height/length in cm, BMI in kg/m^2, CDC age in months,
-  WHO age in days.
+* Weight in kg, height/length in cm, BMI in kg/m^2, CDC age in months
+  (or days, with `units_age = "days"`), WHO age in days.
 * Children outside a reference's age range are kept in the output with
   `NA` for the computed metrics.
 * `cdc_z()`'s `bmiz` and `bmip` use the extended values above the 95th
@@ -111,18 +111,21 @@ version.
 
 ## Conventions
 
-**Age units.** Each function takes age in the unit its reference tables use:
+**Age units.** By default, each function takes age in the unit its reference
+tables use:
 
 | Function      | Age argument | Unit   | Range with results        |
 |---------------|--------------|--------|---------------------------|
-| `cdc_z()`     | `age`        | months | 24.0 to < 240             |
+| `cdc_z()`     | `age`        | months (default) or days | 24.0 to < 240 months |
 | `who_z()`     | `agedays`    | days   | 0 to 1826                 |
 | `gradual_z()` | `agedays`    | days   | 730 to 1826               |
 
 Give age as precisely as you have it. If ages are *completed* months
 (integers, as NHANES releases them), add 0.5 so that 36.5 would indicate the midpoint
 of month 36; `cdc_z()` does this itself, with a warning, when every age is
-a whole number. To convert days to months divide by 30.4375; to convert
+a whole number. For ages in days, use `cdc_z(..., units_age = "days")`,
+which divides by 30.4375 and never adds 0.5. A column named `agedays` is taken
+to be in days even without `units_age`. To convert
 completed months to days, add 0.5, multiply by 30.4375 and round.
 
 **Output names.** CDC z-scores for weight, height and BMI have bare names (`waz`, `haz`, `bmiz`,

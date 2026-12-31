@@ -38,7 +38,8 @@ metrics are used for BMIs at or above the 95th percentile.
 <h3>Usage</h3>
 
 <pre><code class='language-R'>cdc_z(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
-            sex_code = 1:2, all_vars = FALSE)
+            sex_code = 1:2, all_vars = FALSE,
+            units_age = c("months", "days"))
 cdcanthro(data, age = agemos, wt = wt, ht = ht, bmi = bmi,
             sex_code = 1:2, all_vars = FALSE)
 </code></pre>
@@ -54,9 +55,11 @@ The class of the returned object matches the class of <code>data</code>.</p>
 </td></tr>
 <tr><td><code id="age">age</code></td>
 <td>
-<p>Age in months, specified as accurately as possible. <strong>Required.</strong>
-Rows with ages &lt; 24 or &gt;= 240 months are kept, with <code>NA</code> for every metric, except
-that a child aged 730 days (23.98 months) is included; see Details.</p>
+<p>Age in months or days (see <code>units_age</code>), specified as accurately as possible.
+If not given, the column <code>agemos</code> is used, or <code>agedays</code> if there is no
+<code>agemos</code> or if <code>units_age = "days"</code>. Rows with ages &lt; 24 or &gt;= 240 months are
+kept, with <code>NA</code> for every metric, except that a child aged 730 days (23.98 months)
+is included; see Details.</p>
 </td></tr>
 <tr><td><code id="wt">wt</code></td>
 <td>
@@ -89,6 +92,12 @@ the codes used for sex if other than 1 for boys and 2 for girls. <em>Optional.</
 <code>sigma</code>, and the distance-from-median metrics of Freedman et al.; see Value.
 Default is <code>FALSE</code>.</p>
 </td></tr>
+<tr><td><code id="units_age">units_age</code></td>
+<td>
+<p>Units of <code>age</code>: <code>"months"</code> (the default) or <code>"days"</code>. If not
+given, a column named <code>agedays</code> is taken to be in days. The age column in the output
+is not changed. See Details.</p>
+</td></tr>
 </table>
 
 
@@ -119,13 +128,48 @@ renamed with a <code>0</code> suffix (<code>bmiz0</code>) and a warning is issue
 </p>
 <p>Age in months should be given as accurately as possible: the reference values are tabulated at
 half-month ages (23.5, 24.5, ..., 239.5, 240), and the L, M, and S values are linearly
-interpolated to each child's age. If ages are given as the completed number of months (as in
-NHANES), add 0.5, because a value such as 36 represents the interval <code>[36, 37)</code> months.
+interpolated to each child's age. If ages in months are given as the completed number of months
+(as in NHANES), add 0.5, because a value such as 36 represents the interval <code>[36, 37)</code> months.
 If every age is a whole number, the function adds 0.5 itself during the calculations and
 warns that it has done so; the input ages are not changed.
 </p>
-<p>If age is in days, divide by 30.4375; for example, a child who is 3672 days
-old is 120.641 months old. A child who is 730 days old (exactly 2 years) is
+<p>The units of age depend on <code>units_age</code> and on the name of the age column:
+</p>
+
+<table>
+<tr>
+ <td style="text-align: left;">
+  <b>Age column</b>&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  <b>units_age</b>&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  <b>units_age</b>&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  <b>units_age</b> </td>
+</tr>
+<tr>
+ <td style="text-align: left;">
+  &nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  <b>not given</b>&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  <b>= &quot;months&quot;</b>&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  <b>= &quot;days&quot;</b> </td>
+</tr>
+<tr>
+ <td style="text-align: left;">
+  agemos&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  months&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  months&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  days (warning) </td>
+</tr>
+<tr>
+ <td style="text-align: left;">
+  agedays&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  days (message)&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  months (message)&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  days </td>
+</tr>
+<tr>
+ <td style="text-align: left;">
+  any other name&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  months&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  months&nbsp;&nbsp;&nbsp; </td><td style="text-align: left;">  days 
+</td>
+</tr>
+
+</table>
+
+<p>If <code>units_age</code> is given, it is always used, even if it conflicts with the name of the age
+column. For example, <code>agemos</code> is taken to be in days if <code>units_age = "days"</code>; if the
+ages are really in months, all of the metrics will be <code>NA</code>, with a warning.
+</p>
+<p>If age is in days, use <code>units_age = "days"</code>. The function then divides age by 30.4375; for
+example, a child who is 3672 days old is 120.641 months old. This is better than doing the
+conversion yourself, because 0.5 is never added to ages given in days. Every 487 days is a
+whole number of months (1461 days is exactly 48 months), so if all of the ages that you convert
+happen to be whole numbers, 0.5 would be added to them. A child who is 730 days old (exactly 2 years) is
 then 23.984 months old, slightly under the 24-month lower limit of the CDC
 charts; <code>cdc_z()</code> includes this child.
 </p>
@@ -337,6 +381,10 @@ d &lt;- data.frame(sex = c(1, 2, 1, 2, 2),
                 wt  = c(57, 25, 72, NA, 11),
                 ht  = c(143, 102, 166, 169, 85))
 round(cdc_z(d, "age", "wt", "ht"), 2)
+
+# Age in days, as used by who_z() and gradual_z()
+d &lt;- data.frame(sex = c(1, 2), agedays = c(1461, 3672), wt = c(16, 35), ht = c(102, 140))
+cdc_z(d, age = agedays, wt = wt, ht = ht, units_age = "days")
 
 # Sex coded 0/1 (boys = 0) needs sex_code; text codes are recognized directly
 d &lt;- data.frame(sex = c(0, 1, 0), age = c(120.5, 60.5, 180.5), wt = c(40, 25, 65))
